@@ -4,13 +4,13 @@ Legacy Islands replaces the overworld terrain with an endless ocean scattered wi
 
 ## Features
 
-- **An ocean world.** The overworld becomes a sea of separate square islands, from tiny islets to large landmasses. Islands never touch each other; there is always open water between them.
+- **An ocean world.** The overworld becomes a sea of separate square islands of the same size. Islands never touch each other, and the next one is always a short trip across open water.
 - **Every island is unique.** Biomes are rolled independently for each island, so neighbouring islands can look and feel completely different. The seas around them vary too.
-- **A fair start.** Players always begin on a generously sized island.
+- **A fair start.** Players always begin on land, on the island at the centre of the world.
 - **Vanilla content intact.** All vanilla biomes and structures keep generating. The Nether and the End are not changed.
 - **Mod friendly.** Biomes and structures added by other mods or datapacks keep working.
 - **Server-side.** Only the server, or the host in singleplayer, needs the mod installed. Players joining do not need it.
-- **Configurable.** Island sizes, how often each size appears, the spacing between islands and more can be changed from an in-game settings screen or from the config file.
+- **Configurable.** The island size, the spacing between islands and the shape of their edges can be changed from an in-game settings screen or from the config file.
 - **Lightweight.** No dependencies and no extra libraries. Built to keep world generation fast.
 
 ## Usage

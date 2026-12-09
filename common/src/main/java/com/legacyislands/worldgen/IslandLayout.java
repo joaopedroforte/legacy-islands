@@ -1,30 +1,21 @@
 package com.legacyislands.worldgen;
 
-import com.legacyislands.config.IslandKind;
 import com.legacyislands.config.IslandSettings;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.synth.SimplexNoise;
 
 /**
- * Decides where islands are, how big they are and what the terrain looks like around them.
+ * Decides where islands are and what the terrain looks like around them.
  *
  * <p>Every island is a square piece of normal Minecraft terrain whose edges drop into the sea, like
- * the limited worlds of the old console editions. Land fills the square almost up to its border,
- * then falls steeply to the ocean floor. Squares never touch: there is always open water between
- * them, measured from edge to edge.
+ * the limited worlds of the old console editions. All islands have the same size.
  *
- * <p>The world is split into large square regions. Each region is filled independently and
- * deterministically from the world seed, so any block position can be answered without knowing
- * anything about the rest of the world. Islands keep a safety margin from the region border, which
- * guarantees the minimum distance between islands across regions too.
- *
- * <p>Inside a region, islands are placed by growing outwards from a first island: every new island
- * is put beside an existing one at a random distance between the configured minimum and maximum,
- * and is rejected if it would get too close to any other island.
+ * <p>Islands sit on an endless grid, one island per cell, and each island is nudged a little away
+ * from the centre of its cell. The grid spacing and the size of that random nudge are calculated
+ * from the settings so that the open water between an island and each of its neighbours always
+ * stays between the configured minimum and maximum distance, coast wobble included. Because the
+ * layout is a pure function of the cell coordinates and the seed, any position can be answered
+ * instantly without storing anything.
  *
  * <p>Each island gets two random climate offsets. One is used on the island itself, so every island
  * samples a different part of the vanilla biome layout, as if it was a small world of its own. The
@@ -43,90 +34,101 @@ public final class IslandLayout {
 	/** Vanilla places mushroom fields below this value. */
 	private static final float MUSHROOM_THRESHOLD = -1.05F;
 
-	/** Side length of the lookup cells that every region is divided into. */
-	private static final int BUCKET_SIZE = 512;
-	/** Number of tries to place a new neighbour before an island is considered surrounded. */
-	private static final int PLACEMENT_ATTEMPTS = 24;
-	/** How many parents a pending island kind may try before it is replaced by a new roll. */
-	private static final int PENDING_RETRIES = 64;
-	/** Regions are cheap to rebuild, so the cache is simply cleared when it grows past this. */
-	private static final int MAX_CACHED_REGIONS = 128;
 	/** Climate offsets are picked in [-CLIMATE_SHIFT, CLIMATE_SHIFT] blocks. */
 	private static final int CLIMATE_SHIFT = 1_000_000;
 
 	private final long seed;
-	private final IslandSettings settings;
+	/** Half of the island width, in blocks. */
+	private final double halfSize;
 	private final double roughness;
-	/** Half of the minimum distance; islands keep this much water inside their own region. */
+	/** Largest possible half width once the coast wobble is applied. */
+	private final double footprint;
+	/** Distance between the centres of two neighbouring grid cells. */
+	private final double spacing;
+	/** Largest random nudge of an island away from its cell centre, on each axis. */
+	private final double jitter;
+	/** Width of the underwater slope outside the coast. */
+	private final double ramp;
+	/** Distance over which the terrain rises from the beach to the interior. */
+	private final double inland;
+	/** Half of the minimum distance; mushroom fields fade out within this much water of a coast. */
 	private final double border;
-	private final int regionSize;
-	private final int bucketsPerSide;
-	/** Half size of the smallest island that can actually be rolled with the current chances. */
-	private final double smallestHalfSize;
 	private final SimplexNoise coastNoise;
-	private final ConcurrentHashMap<Long, Region> regions = new ConcurrentHashMap<>();
-	private volatile Region lastRegion;
+	/** The island looked up last. Neighbouring positions almost always ask for the same one. */
+	private volatile Island lastIsland;
 
 	public IslandLayout(long seed, IslandSettings settings) {
+		IslandSettings values = settings.copy();
 		this.seed = seed;
-		this.settings = settings.copy();
-		this.roughness = this.settings.coastRoughness / 100.0;
-		this.border = this.settings.minDistance / 2.0;
-		this.smallestHalfSize = smallestRollableHalfSize(this.settings);
-		this.coastNoise = new SimplexNoise(new XoroshiroRandomSource(seed ^ 0x4C65676163794973L));
+		this.halfSize = values.islandSizeChunks * 8.0;
+		this.roughness = values.coastRoughness / 100.0;
+		this.footprint = halfSize * (1.0 + roughness);
+		this.border = values.minDistance / 2.0;
 
-		// A region must comfortably fit the biggest possible island plus its surrounding water.
-		int biggestChunks = Math.max(Math.max(this.settings.largeChunks, this.settings.mediumChunks),
-			Math.max(this.settings.smallChunks, this.settings.tinyMaxChunks));
-		double biggestFootprint = biggestChunks * 8.0 * (1.0 + roughness);
-		double needed = 3.0 * (2.0 * biggestFootprint + 2.0 * border + this.settings.maxDistance);
-		int size = Math.max(16384, (int) Math.ceil(needed));
-		this.regionSize = (size + BUCKET_SIZE - 1) / BUCKET_SIZE * BUCKET_SIZE;
-		this.bucketsPerSide = this.regionSize / BUCKET_SIZE;
+		// Water between two neighbours ranges from (spacing - 2 * footprint - 2 * jitter), when both
+		// coasts bulge out and the islands lean towards each other, up to
+		// (spacing - 2 * innermost coast + 2 * jitter) in the opposite case. Solving both ends for
+		// the configured minimum and maximum gives the jitter and the spacing.
+		double innermost = halfSize * (1.0 - roughness);
+		double wobble = footprint - innermost;
+		this.jitter = Math.max(0.0, (values.maxDistance - values.minDistance - 2.0 * wobble) / 4.0);
+		this.spacing = values.minDistance + 2.0 * footprint + 2.0 * jitter;
+
+		// Steep, Legacy style edges. The slope always ends before the halfway point to the neighbour.
+		this.ramp = Math.min(Math.max(halfSize * 0.08, 12.0), Math.max(4.0, border));
+		this.inland = Math.min(Math.max(halfSize * 0.05, 6.0), 64.0);
+		this.coastNoise = new SimplexNoise(new XoroshiroRandomSource(seed ^ 0x4C65676163794973L));
 	}
 
 	/**
-	 * A single square island (or a reserved empty spot when {@code empty} is true).
+	 * A single island.
 	 *
-	 * @param halfSize  half of the island's width in blocks
-	 * @param footprint largest possible half width once the coastline noise is applied
-	 * @param ramp      width of the underwater slope outside the coast
-	 * @param inland    distance over which the terrain rises from the beach to the interior
+	 * @param cellX     grid cell the island belongs to
 	 * @param shiftX    climate offset used on the island itself
 	 * @param seaShiftX climate offset used for the ocean around the island
 	 */
 	public record Island(
-		double x, double z, double halfSize, double footprint, double ramp, double inland,
-		int shiftX, int shiftZ, int seaShiftX, int seaShiftZ, double noiseX, double noiseZ, boolean empty
+		int cellX, int cellZ, double x, double z,
+		int shiftX, int shiftZ, int seaShiftX, int seaShiftZ, double noiseX, double noiseZ
 	) {
 	}
 
-	/** The islands of one region plus precomputed lookup lists for each bucket. */
-	private record Region(int rx, int rz, int minX, int minZ, Island[] islands, Island[][] owners, Island[][] influences) {
-	}
-
 	// ------------------------------------------------------------------------------------------
-	// Queries used while generating terrain. These run very often, so they avoid allocations.
+	// Queries used while generating terrain. These run very often, so they are kept cheap.
 	// ------------------------------------------------------------------------------------------
 
 	/**
-	 * Returns the island that "owns" a position. Inside an island and around its coast that is
-	 * always the island itself; in open water it is whichever island is relatively closest.
+	 * Returns the island that "owns" a position: the one whose square is closest. Inside an island
+	 * and around its coast that is always the island itself.
 	 */
 	public Island ownerAt(int x, int z) {
-		Region region = regionAt(x, z);
-		Island[] candidates = region.owners[bucketIndex(region, x, z)];
-		Island best = candidates[0];
-		double bestScore = Double.MAX_VALUE;
-		for (Island island : candidates) {
-			// Square distance relative to the island size, so big islands claim more of the water around them.
-			double score = squareDistance(island, x, z) / island.footprint;
-			if (score < bestScore) {
-				bestScore = score;
-				best = island;
+		// The nudge is smaller than half a cell, so the closest island is in this cell or a neighbour.
+		int baseX = (int) Math.round(x / spacing);
+		int baseZ = (int) Math.round(z / spacing);
+		Island cached = lastIsland;
+
+		int bestX = baseX;
+		int bestZ = baseZ;
+		double bestDistance = Double.MAX_VALUE;
+		for (int dz = -1; dz <= 1; dz++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				int cellX = baseX + dx;
+				int cellZ = baseZ + dz;
+				double distance = Math.max(Math.abs(x - centerX(cellX, cellZ)), Math.abs(z - centerZ(cellX, cellZ)));
+				if (distance < bestDistance) {
+					bestDistance = distance;
+					bestX = cellX;
+					bestZ = cellZ;
+				}
 			}
 		}
-		return best;
+
+		if (cached != null && cached.cellX == bestX && cached.cellZ == bestZ) {
+			return cached;
+		}
+		Island island = createIsland(bestX, bestZ);
+		lastIsland = island;
+		return island;
 	}
 
 	/**
@@ -134,7 +136,7 @@ public final class IslandLayout {
 	 * next to it), false when it is open sea. Used to choose between the land and sea climate.
 	 */
 	public boolean isIslandSide(Island owner, int x, int z) {
-		return !owner.empty && edgeDistance(owner, x, z) > -owner.ramp;
+		return edgeDistance(owner, x, z) > -ramp;
 	}
 
 	/**
@@ -148,325 +150,98 @@ public final class IslandLayout {
 		// Open sea follows the unshifted vanilla noise so the sea floor stays continuous, but it is
 		// squeezed into the ocean range so no land can ever rise between islands.
 		float sea = remap(global, MUSHROOM_THRESHOLD, 0.6F, SEA_MIN, SEA_MAX);
-		float value = sea;
-		// Distance to the closest coast, used to keep vanilla mushroom islands away from other islands.
-		double closestCoast = Double.MAX_VALUE;
 
-		Region region = regionAt(x, z);
-		for (Island island : region.influences[bucketIndex(region, x, z)]) {
-			double outside = squareDistance(island, x, z) - island.footprint;
-			if (outside > 2.0 * border) {
-				continue;
-			}
-			// Positive inside the island, negative in the water around it.
-			double edge = edgeDistance(island, x, z);
-			closestCoast = Math.min(closestCoast, -edge);
-			if (edge >= 0.0) {
-				// Inside: normal terrain that quickly reaches its full height away from the edge.
-				float land = remap(island == owner ? shifted : 0.0F, -0.8F, 0.8F, LAND_MIN, LAND_MAX);
-				value = Math.max(value, lerp(smooth(edge / island.inland), SHORE, land));
-			} else if (-edge < island.ramp) {
-				// Outside: a steep slope from the beach down to the sea floor.
-				value = Math.max(value, lerp(smooth(-edge / island.ramp), SHORE, sea));
-			}
+		// Only the owner can reach this position: neighbours are always at least the minimum
+		// distance away, and the slope ends before the halfway point.
+		double edge = edgeDistance(owner, x, z);
+		if (edge >= 0.0) {
+			// Inside: normal terrain that quickly reaches its full height away from the edge.
+			float land = remap(shifted, -0.8F, 0.8F, LAND_MIN, LAND_MAX);
+			return lerp(smooth(edge / inland), SHORE, land);
+		}
+		if (-edge < ramp) {
+			// Outside: a steep slope from the beach down to the sea floor.
+			return lerp(smooth(-edge / ramp), SHORE, sea);
 		}
 
 		// Vanilla mushroom fields still appear in the open sea, but fade out before they could
 		// come close enough to connect to an island.
-		if (global < MUSHROOM_THRESHOLD && value == sea) {
-			float weight = closestCoast == Double.MAX_VALUE ? 1.0F : smooth((closestCoast - border) / border);
-			value = lerp(weight, sea, global);
+		if (global < MUSHROOM_THRESHOLD) {
+			float weight = smooth((-edge - border) / border);
+			return lerp(weight, sea, global);
 		}
-		return value;
+		return sea;
 	}
+
+	// ------------------------------------------------------------------------------------------
+	// Island geometry.
+	// ------------------------------------------------------------------------------------------
 
 	/** Distance from the coastline: positive inside the island, negative outside. */
 	private double edgeDistance(Island island, int x, int z) {
-		return coastHalfSize(island, x, z) - squareDistance(island, x, z);
-	}
-
-	/** Largest of the horizontal distances to the island centre, so equal values form a square. */
-	private static double squareDistance(Island island, double x, double z) {
-		return Math.max(Math.abs(x - island.x), Math.abs(z - island.z));
+		return coastHalfSize(island, x, z) - Math.max(Math.abs(x - island.x), Math.abs(z - island.z));
 	}
 
 	/** Half width of the island at this point of its coast. A little noise keeps edges from looking ruler straight. */
 	private double coastHalfSize(Island island, int x, int z) {
 		if (roughness <= 0.0) {
-			return island.halfSize;
+			return halfSize;
 		}
 		// Long gentle bends along each side, plus small bays and a little fine detail.
 		// The weights add up to 1, so the coast never goes past the island's footprint.
-		double localX = (x - island.x) / island.halfSize;
-		double localZ = (z - island.z) / island.halfSize;
+		double localX = (x - island.x) / halfSize;
+		double localZ = (z - island.z) / halfSize;
 		double broad = coastNoise.get(localX * 1.5 + island.noiseX, localZ * 1.5 + island.noiseZ);
 		double bays = coastNoise.get(localX * 5.0 + island.noiseZ, localZ * 5.0 + island.noiseX);
 		double detail = coastNoise.get(x / 24.0 + island.noiseZ, z / 24.0 + island.noiseX);
-		return island.halfSize * (1.0 + roughness * (0.55 * broad + 0.3 * bays + 0.15 * detail));
+		return halfSize * (1.0 + roughness * (0.55 * broad + 0.3 * bays + 0.15 * detail));
 	}
 
-	private Region regionAt(int x, int z) {
-		int half = regionSize / 2;
-		int rx = Math.floorDiv(x + half, regionSize);
-		int rz = Math.floorDiv(z + half, regionSize);
-		Region region = lastRegion;
-		if (region != null && region.rx == rx && region.rz == rz) {
-			return region;
+	/** Island centre on the X axis. The island at the world origin is never nudged, so players spawn on it. */
+	private double centerX(int cellX, int cellZ) {
+		return cellX * spacing + nudge(cellX, cellZ, 0x51ED2701L);
+	}
+
+	private double centerZ(int cellX, int cellZ) {
+		return cellZ * spacing + nudge(cellX, cellZ, 0x7A3C9E15L);
+	}
+
+	private double nudge(int cellX, int cellZ, long salt) {
+		if (cellX == 0 && cellZ == 0) {
+			return 0.0;
 		}
-		if (regions.size() > MAX_CACHED_REGIONS) {
-			regions.clear();
-		}
-		region = regions.computeIfAbsent(((long) rx << 32) ^ (rz & 0xFFFFFFFFL), key -> generateRegion(rx, rz));
-		lastRegion = region;
-		return region;
+		return (unit(hash(cellX, cellZ, salt)) * 2.0 - 1.0) * jitter;
 	}
 
-	private int bucketIndex(Region region, int x, int z) {
-		int bx = Math.min(bucketsPerSide - 1, Math.max(0, (x - region.minX) / BUCKET_SIZE));
-		int bz = Math.min(bucketsPerSide - 1, Math.max(0, (z - region.minZ) / BUCKET_SIZE));
-		return bx + bz * bucketsPerSide;
+	private Island createIsland(int cellX, int cellZ) {
+		return new Island(
+			cellX, cellZ, centerX(cellX, cellZ), centerZ(cellX, cellZ),
+			climateShift(cellX, cellZ, 1), climateShift(cellX, cellZ, 2),
+			climateShift(cellX, cellZ, 3), climateShift(cellX, cellZ, 4),
+			unit(hash(cellX, cellZ, 5)) * 4096.0, unit(hash(cellX, cellZ, 6)) * 4096.0
+		);
 	}
 
-	// ------------------------------------------------------------------------------------------
-	// Region generation. Runs once per region, then the result is cached.
-	// ------------------------------------------------------------------------------------------
-
-	private Region generateRegion(int rx, int rz) {
-		RandomSource random = new XoroshiroRandomSource(seed ^ (rx * 0x9E3779B97F4A7C15L) ^ (rz * 0xC2B2AE3D27D4EB4FL));
-		double centerX = (double) rx * regionSize;
-		double centerZ = (double) rz * regionSize;
-
-		// The region at the world origin always starts with the spawn island, centred on 0,0.
-		boolean spawnRegion = rx == 0 && rz == 0;
-		IslandKind firstKind = spawnRegion ? settings.spawnIsland : rollKind(random);
-		Island first = createIsland(firstKind, centerX, centerZ, halfSizeOf(firstKind, random), random);
-
-		List<Island> islands = new ArrayList<>();
-		List<Island> active = new ArrayList<>();
-		islands.add(first);
-		active.add(first);
-
-		// Grow outwards until no island has room for another neighbour.
-		// The rolled kind stays pending until a spot is found for it. Re-rolling after every failure
-		// would favour small islands, because big ones fail more often, and the final mix would no
-		// longer follow the configured chances.
-		IslandKind pending = rollKind(random);
-		int pendingFailures = 0;
-		while (!active.isEmpty()) {
-			int index = random.nextInt(active.size());
-			Island parent = active.get(index);
-			Island child = placeNeighbour(parent, pending, islands, centerX, centerZ, random);
-			if (child != null) {
-				islands.add(child);
-				active.add(child);
-				pending = rollKind(random);
-				pendingFailures = 0;
-				continue;
-			}
-
-			// An island stops spawning neighbours only when not even the smallest island fits next to it.
-			if (placeNeighbour(parent, null, islands, centerX, centerZ, random) == null) {
-				active.set(index, active.getLast());
-				active.removeLast();
-			}
-			// The region is too crowded for this kind; give up on it and roll again.
-			if (++pendingFailures > PENDING_RETRIES) {
-				pending = rollKind(random);
-				pendingFailures = 0;
-			}
-		}
-
-		int minX = (int) centerX - regionSize / 2;
-		int minZ = (int) centerZ - regionSize / 2;
-		return buildLookup(rx, rz, minX, minZ, islands.toArray(Island[]::new));
-	}
-
-	/**
-	 * Tries to put an island of the given kind beside {@code parent}, facing one of its four sides,
-	 * at a random gap between the minimum and maximum distance. A null kind only tests whether the
-	 * smallest island would fit, and the returned island is not meant to be kept.
-	 */
-	private Island placeNeighbour(Island parent, IslandKind wanted, List<Island> islands, double centerX, double centerZ, RandomSource random) {
-		double minGap = settings.minDistance;
-		double gapRange = settings.maxDistance - settings.minDistance;
-
-		for (int attempt = 0; attempt < PLACEMENT_ATTEMPTS; attempt++) {
-			IslandKind kind = wanted == null ? IslandKind.TINY : wanted;
-			double halfSize = wanted == null ? smallestHalfSize : halfSizeOf(kind, random);
-			double footprint = halfSize * (1.0 + roughness);
-			double gap = minGap + random.nextDouble() * gapRange;
-
-			// Across the gap from one side of the parent, shifted freely along that side.
-			double across = parent.footprint + gap + footprint;
-			double along = (random.nextDouble() * 2.0 - 1.0) * (parent.footprint + footprint);
-			double x;
-			double z;
-			switch (random.nextInt(4)) {
-				case 0 -> {
-					x = parent.x + across;
-					z = parent.z + along;
-				}
-				case 1 -> {
-					x = parent.x - across;
-					z = parent.z + along;
-				}
-				case 2 -> {
-					x = parent.x + along;
-					z = parent.z + across;
-				}
-				default -> {
-					x = parent.x + along;
-					z = parent.z - across;
-				}
-			}
-
-			// Stay inside the region, leaving half of the minimum distance as water at the border.
-			double limit = regionSize / 2.0 - footprint - border;
-			if (Math.abs(x - centerX) > limit || Math.abs(z - centerZ) > limit) {
-				continue;
-			}
-			if (hasRoom(x, z, footprint, islands, minGap)) {
-				return createIsland(kind, x, z, halfSize, random);
-			}
-		}
-		return null;
-	}
-
-	/** True when a square of the given footprint keeps at least {@code minGap} of water to every island. */
-	private static boolean hasRoom(double x, double z, double footprint, List<Island> islands, double minGap) {
-		for (Island other : islands) {
-			if (squareDistance(other, x, z) - other.footprint - footprint < minGap - 1e-6) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private Island createIsland(IslandKind kind, double x, double z, double halfSize, RandomSource random) {
-		double footprint = halfSize * (1.0 + roughness);
-		// Steep, Legacy style edges. The slope must end before the region border so neighbouring
-		// regions never cut it off.
-		double ramp = clamp(halfSize * 0.08, 12.0, Math.max(12.0, border));
-		double inland = clamp(halfSize * 0.05, 6.0, 64.0);
-		int shiftX = randomShift(random);
-		int shiftZ = randomShift(random);
-		int seaShiftX = randomShift(random);
-		int seaShiftZ = randomShift(random);
-		double noiseX = random.nextDouble() * 4096.0;
-		double noiseZ = random.nextDouble() * 4096.0;
-		return new Island(x, z, halfSize, footprint, ramp, inland, shiftX, shiftZ, seaShiftX, seaShiftZ, noiseX, noiseZ, kind == IslandKind.NONE);
-	}
-
-	private static int randomShift(RandomSource random) {
-		return random.nextInt(CLIMATE_SHIFT * 2 + 1) - CLIMATE_SHIFT;
-	}
-
-	private IslandKind rollKind(RandomSource random) {
-		int total = 0;
-		for (IslandKind kind : IslandKind.values()) {
-			total += settings.chanceOf(kind);
-		}
-		int roll = random.nextInt(total);
-		for (IslandKind kind : IslandKind.values()) {
-			roll -= settings.chanceOf(kind);
-			if (roll < 0) {
-				return kind;
-			}
-		}
-		return IslandKind.SMALL;
-	}
-
-	/** Half width in blocks. Sizes in the config are full widths in chunks, so chunks * 16 / 2. */
-	private double halfSizeOf(IslandKind kind, RandomSource random) {
-		int chunks = switch (kind) {
-			case TINY -> settings.tinyMinChunks + random.nextInt(settings.tinyMaxChunks - settings.tinyMinChunks + 1);
-			case SMALL, NONE -> settings.smallChunks;
-			case MEDIUM -> settings.mediumChunks;
-			case LARGE -> settings.largeChunks;
-		};
-		return chunks * 8.0;
-	}
-
-	private static double smallestRollableHalfSize(IslandSettings settings) {
-		int chunks = Integer.MAX_VALUE;
-		if (settings.tinyChance > 0) {
-			chunks = Math.min(chunks, settings.tinyMinChunks);
-		}
-		if (settings.smallChance > 0 || settings.noneChance > 0) {
-			chunks = Math.min(chunks, settings.smallChunks);
-		}
-		if (settings.mediumChance > 0) {
-			chunks = Math.min(chunks, settings.mediumChunks);
-		}
-		if (settings.largeChance > 0) {
-			chunks = Math.min(chunks, settings.largeChunks);
-		}
-		return chunks * 8.0;
-	}
-
-	/**
-	 * Precomputes, for every bucket of the region, which islands can own a position in it and
-	 * which islands can change the terrain in it. Terrain queries then only look at a few islands.
-	 */
-	private Region buildLookup(int rx, int rz, int minX, int minZ, Island[] islands) {
-		int count = bucketsPerSide * bucketsPerSide;
-		Island[][] owners = new Island[count][];
-		Island[][] influences = new Island[count][];
-		double[] minScore = new double[islands.length];
-		List<Island> list = new ArrayList<>();
-
-		for (int bz = 0; bz < bucketsPerSide; bz++) {
-			for (int bx = 0; bx < bucketsPerSide; bx++) {
-				double x0 = minX + bx * BUCKET_SIZE;
-				double z0 = minZ + bz * BUCKET_SIZE;
-				double x1 = x0 + BUCKET_SIZE;
-				double z1 = z0 + BUCKET_SIZE;
-
-				// Owners: keep every island whose best case beats the best worst case.
-				double bestWorst = Double.MAX_VALUE;
-				for (int i = 0; i < islands.length; i++) {
-					Island island = islands[i];
-					minScore[i] = nearest(island, x0, z0, x1, z1) / island.footprint;
-					bestWorst = Math.min(bestWorst, farthest(island, x0, z0, x1, z1) / island.footprint);
-				}
-				list.clear();
-				for (int i = 0; i < islands.length; i++) {
-					if (minScore[i] <= bestWorst) {
-						list.add(islands[i]);
-					}
-				}
-				owners[bx + bz * bucketsPerSide] = list.toArray(Island[]::new);
-
-				// Influences: real islands whose coast, slope or mushroom-free zone reaches into the bucket.
-				list.clear();
-				for (Island island : islands) {
-					if (!island.empty && nearest(island, x0, z0, x1, z1) <= island.footprint + 2.0 * border) {
-						list.add(island);
-					}
-				}
-				influences[bx + bz * bucketsPerSide] = list.toArray(Island[]::new);
-			}
-		}
-		return new Region(rx, rz, minX, minZ, islands, owners, influences);
-	}
-
-	/** Smallest square distance from the island centre to any point of the rectangle. */
-	private static double nearest(Island island, double x0, double z0, double x1, double z1) {
-		double dx = Math.max(0.0, Math.max(x0 - island.x, island.x - x1));
-		double dz = Math.max(0.0, Math.max(z0 - island.z, island.z - z1));
-		return Math.max(dx, dz);
-	}
-
-	/** Largest square distance from the island centre to any point of the rectangle. */
-	private static double farthest(Island island, double x0, double z0, double x1, double z1) {
-		double dx = Math.max(Math.abs(island.x - x0), Math.abs(island.x - x1));
-		double dz = Math.max(Math.abs(island.z - z0), Math.abs(island.z - z1));
-		return Math.max(dx, dz);
+	private int climateShift(int cellX, int cellZ, long salt) {
+		return (int) Math.floorMod(hash(cellX, cellZ, salt), 2L * CLIMATE_SHIFT + 1) - CLIMATE_SHIFT;
 	}
 
 	// ------------------------------------------------------------------------------------------
 	// Small math helpers.
 	// ------------------------------------------------------------------------------------------
+
+	/** Deterministic 64 bit hash of a cell, mixed with the world seed (SplitMix64 finaliser). */
+	private long hash(int cellX, int cellZ, long salt) {
+		long h = seed ^ (cellX * 0x9E3779B97F4A7C15L) ^ (cellZ * 0xC2B2AE3D27D4EB4FL) ^ (salt * 0x165667B19E3779F9L);
+		h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
+		h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
+		return h ^ (h >>> 31);
+	}
+
+	/** Maps a hash to [0, 1). */
+	private static double unit(long hash) {
+		return (hash >>> 11) * 0x1.0p-53;
+	}
 
 	private static float smooth(double t) {
 		float v = (float) Math.max(0.0, Math.min(1.0, t));
@@ -480,9 +255,5 @@ public final class IslandLayout {
 	private static float remap(float value, float fromMin, float fromMax, float toMin, float toMax) {
 		float t = Math.max(0.0F, Math.min(1.0F, (value - fromMin) / (fromMax - fromMin)));
 		return toMin + (toMax - toMin) * t;
-	}
-
-	private static double clamp(double value, double min, double max) {
-		return Math.max(min, Math.min(max, value));
 	}
 }

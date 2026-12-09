@@ -1,6 +1,5 @@
 package com.legacyislands.client;
 
-import com.legacyislands.config.IslandKind;
 import com.legacyislands.config.IslandSettings;
 import com.legacyislands.config.LegacyIslandsConfig;
 import java.util.ArrayList;
@@ -9,7 +8,6 @@ import java.util.function.ObjIntConsumer;
 import java.util.function.ToIntFunction;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ScrollableLayout;
 import net.minecraft.client.gui.components.StringWidget;
@@ -38,26 +36,14 @@ public class IslandsConfigScreen extends Screen {
 	private record IntOption(String key, ToIntFunction<IslandSettings> getter, ObjIntConsumer<IslandSettings> setter, int min, int max) {
 	}
 
-	private static final List<IntOption> SIZES = List.of(
-		new IntOption("tiny_min_chunks", s -> s.tinyMinChunks, (s, v) -> s.tinyMinChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS),
-		new IntOption("tiny_max_chunks", s -> s.tinyMaxChunks, (s, v) -> s.tinyMaxChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS),
-		new IntOption("small_chunks", s -> s.smallChunks, (s, v) -> s.smallChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS),
-		new IntOption("medium_chunks", s -> s.mediumChunks, (s, v) -> s.mediumChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS),
-		new IntOption("large_chunks", s -> s.largeChunks, (s, v) -> s.largeChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS)
-	);
-
-	private static final List<IntOption> CHANCES = List.of(
-		new IntOption("tiny_chance", s -> s.tinyChance, (s, v) -> s.tinyChance = v, 0, 1000),
-		new IntOption("small_chance", s -> s.smallChance, (s, v) -> s.smallChance = v, 0, 1000),
-		new IntOption("medium_chance", s -> s.mediumChance, (s, v) -> s.mediumChance = v, 0, 1000),
-		new IntOption("large_chance", s -> s.largeChance, (s, v) -> s.largeChance = v, 0, 1000),
-		new IntOption("none_chance", s -> s.noneChance, (s, v) -> s.noneChance = v, 0, 1000)
+	private static final List<IntOption> ISLANDS = List.of(
+		new IntOption("island_size_chunks", s -> s.islandSizeChunks, (s, v) -> s.islandSizeChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS),
+		new IntOption("coast_roughness", s -> s.coastRoughness, (s, v) -> s.coastRoughness = v, 0, 20)
 	);
 
 	private static final List<IntOption> LAYOUT = List.of(
-		new IntOption("min_distance", s -> s.minDistance, (s, v) -> s.minDistance = v, 32, IslandSettings.MAX_DISTANCE),
-		new IntOption("max_distance", s -> s.maxDistance, (s, v) -> s.maxDistance = v, 32, IslandSettings.MAX_DISTANCE),
-		new IntOption("coast_roughness", s -> s.coastRoughness, (s, v) -> s.coastRoughness = v, 0, 20)
+		new IntOption("min_distance", s -> s.minDistance, (s, v) -> s.minDistance = v, 16, IslandSettings.MAX_DISTANCE),
+		new IntOption("max_distance", s -> s.maxDistance, (s, v) -> s.maxDistance = v, 16, IslandSettings.MAX_DISTANCE)
 	);
 
 	private final Screen parent;
@@ -86,19 +72,8 @@ public class IslandsConfigScreen extends Screen {
 
 		GridLayout grid = content.addChild(new GridLayout());
 		GridLayout.RowHelper rows = grid.columnSpacing(8).rowSpacing(4).createRowHelper(2);
-		addSection(rows, "sizes", SIZES);
-		addSection(rows, "chances", CHANCES);
+		addSection(rows, "islands", ISLANDS);
 		addSection(rows, "layout", LAYOUT);
-
-		rows.addChild(new StringWidget(LABEL_WIDTH, 20, Component.translatable("legacy_islands.config.spawn_island"), this.font));
-		CycleButton<IslandKind> spawnButton = rows.addChild(
-			CycleButton.builder((IslandKind kind) -> Component.translatable(kind.translationKey()), this.working.spawnIsland)
-				.withValues(IslandKind.SPAWNABLE)
-				.displayOnlyValue()
-				.create(0, 0, FIELD_WIDTH, 20, Component.translatable("legacy_islands.config.spawn_island"),
-					(button, value) -> this.working.spawnIsland = value)
-		);
-		spawnButton.setTooltip(Tooltip.create(Component.translatable("legacy_islands.config.spawn_island.tooltip")));
 
 		this.scrollArea = this.layout.addToContents(new ScrollableLayout(this.minecraft, content, this.layout.getContentHeight()));
 

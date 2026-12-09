@@ -46,7 +46,7 @@ public final class IslandWorlds {
 	 */
 	private static IslandSettings loadWorldSettings(Path file) {
 		if (Files.isRegularFile(file)) {
-			return IslandSettings.read(file);
+			return IslandSettings.read(file, false);
 		}
 		IslandSettings settings = LegacyIslandsConfig.get();
 		settings.write(file);

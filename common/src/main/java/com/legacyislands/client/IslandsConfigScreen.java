@@ -57,7 +57,7 @@ public class IslandsConfigScreen extends Screen {
 	private static final List<IntOption> LAYOUT = List.of(
 		new IntOption("min_distance", s -> s.minDistance, (s, v) -> s.minDistance = v, 32, IslandSettings.MAX_DISTANCE),
 		new IntOption("max_distance", s -> s.maxDistance, (s, v) -> s.maxDistance = v, 32, IslandSettings.MAX_DISTANCE),
-		new IntOption("coast_roughness", s -> s.coastRoughness, (s, v) -> s.coastRoughness = v, 0, 40)
+		new IntOption("coast_roughness", s -> s.coastRoughness, (s, v) -> s.coastRoughness = v, 0, 20)
 	);
 
 	private final Screen parent;

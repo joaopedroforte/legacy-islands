@@ -45,7 +45,7 @@ public final class IslandSettings {
 	public int maxDistance = 1500;
 
 	/** How irregular coastlines are, as a percentage of the island radius. */
-	public int coastRoughness = 25;
+	public int coastRoughness = 4;
 
 	/** The kind of island the player spawns on. */
 	public IslandKind spawnIsland = IslandKind.MEDIUM;
@@ -76,7 +76,7 @@ public final class IslandSettings {
 
 		minDistance = clamp(minDistance, 32, MAX_DISTANCE);
 		maxDistance = clamp(maxDistance, minDistance, MAX_DISTANCE);
-		coastRoughness = clamp(coastRoughness, 0, 40);
+		coastRoughness = clamp(coastRoughness, 0, 20);
 
 		if (spawnIsland == null || spawnIsland == IslandKind.NONE) {
 			spawnIsland = IslandKind.MEDIUM;

@@ -20,9 +20,10 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * biomes and structures working normally.
  */
 public final class IslandRewriteRule {
-	/** Climate noises that receive the per-island offset. */
-	private static final Set<ResourceKey<NormalNoise>> CLIMATE_NOISES =
-		Set.of(Noises.TEMPERATURE, Noises.VEGETATION, Noises.EROSION, Noises.RIDGE);
+	/** Noises that decide the biome temperature and humidity. */
+	private static final Set<ResourceKey<NormalNoise>> CLIMATE_NOISES = Set.of(Noises.TEMPERATURE, Noises.VEGETATION);
+	/** Noises that shape the terrain together with continentalness. */
+	private static final Set<ResourceKey<NormalNoise>> TERRAIN_NOISES = Set.of(Noises.EROSION, Noises.RIDGE);
 
 	private final IslandLayout layout;
 
@@ -62,11 +63,16 @@ public final class IslandRewriteRule {
 			if (function instanceof NoiseFunction noise) {
 				Holder<NormalNoise> holder = noise.noise();
 				if (holder.is(Noises.CONTINENTALNESS)) {
-					return new IslandDensityFunction(noise, layout, true);
+					return new IslandDensityFunction(noise, layout, IslandDensityFunction.Mode.CONTINENTS);
 				}
 				for (ResourceKey<NormalNoise> key : CLIMATE_NOISES) {
 					if (holder.is(key)) {
-						return new IslandDensityFunction(noise, layout, false);
+						return new IslandDensityFunction(noise, layout, IslandDensityFunction.Mode.CLIMATE);
+					}
+				}
+				for (ResourceKey<NormalNoise> key : TERRAIN_NOISES) {
+					if (holder.is(key)) {
+						return new IslandDensityFunction(noise, layout, IslandDensityFunction.Mode.TERRAIN);
 					}
 				}
 				return noise;

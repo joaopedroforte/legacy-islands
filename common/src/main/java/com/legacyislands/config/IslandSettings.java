@@ -25,22 +25,26 @@ public final class IslandSettings {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
 	/** Bumped whenever the meaning of the options changes, so old config files are reset once. */
-	public static final int CURRENT_VERSION = 3;
-	/** Upper limit for the island size, in chunks. */
+	public static final int CURRENT_VERSION = 4;
+	/** Upper limit for the piece size, in chunks. */
 	public static final int MAX_SIZE_CHUNKS = 1024;
-	/** Upper limit for the distance between islands, in blocks. */
-	public static final int MAX_DISTANCE = 16384;
+	/** Upper limit for the number of pieces in one island. */
+	public static final int MAX_ISLAND_PIECES = 16;
+	/** Upper limit for the land amount, in percent. Pieces of different islands never touch, so more does not fit. */
+	public static final int MAX_LAND_PERCENT = 30;
 
 	public int configVersion = CURRENT_VERSION;
 
-	/** Width of every island, in chunks. Islands are square. */
+	/** Width of one square island piece, in chunks. The ocean is a grid of cells of this size. */
 	public int islandSizeChunks = 10;
 
-	// Open water between neighbouring islands, in blocks, measured from edge to edge.
-	public int minDistance = 150;
-	public int maxDistance = 300;
+	/** Largest island, in pieces. Most islands are one or two pieces; larger shapes are rarer. */
+	public int maxIslandPieces = 5;
 
-	/** How much the square edges wobble, as a percentage of half the island width. */
+	/** Share of the grid cells that are land, in percent. */
+	public int landPercent = 13;
+
+	/** How much the coast wobbles, as a percentage of half the piece width. */
 	public int coastRoughness = 4;
 
 	public IslandSettings copy() {
@@ -53,8 +57,8 @@ public final class IslandSettings {
 	public IslandSettings sanitize() {
 		configVersion = CURRENT_VERSION;
 		islandSizeChunks = clamp(islandSizeChunks, 1, MAX_SIZE_CHUNKS);
-		minDistance = clamp(minDistance, 16, MAX_DISTANCE);
-		maxDistance = clamp(maxDistance, minDistance, MAX_DISTANCE);
+		maxIslandPieces = clamp(maxIslandPieces, 1, MAX_ISLAND_PIECES);
+		landPercent = clamp(landPercent, 1, MAX_LAND_PERCENT);
 		coastRoughness = clamp(coastRoughness, 0, 20);
 		return this;
 	}

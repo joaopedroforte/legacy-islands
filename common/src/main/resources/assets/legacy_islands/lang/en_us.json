@@ -1,20 +1,16 @@
 {
   "generator.legacy_islands.islands": "Legacy Islands",
-
   "legacy_islands.config.title": "Legacy Islands Settings",
   "legacy_islands.config.note": "Changes apply to newly created worlds only.",
   "legacy_islands.config.reset": "Reset Defaults",
-
   "legacy_islands.config.section.islands": "Islands",
-  "legacy_islands.config.section.layout": "Distance Between Islands (blocks)",
-
-  "legacy_islands.config.island_size_chunks": "Island size (chunks across)",
-  "legacy_islands.config.island_size_chunks.tooltip": "Width of every island, in chunks. Islands are square.",
+  "legacy_islands.config.section.layout": "World",
+  "legacy_islands.config.island_size_chunks": "Piece size (chunks across)",
+  "legacy_islands.config.island_size_chunks.tooltip": "Islands are built from square pieces of this width. Pieces that share a side form one larger island.",
+  "legacy_islands.config.max_island_pieces": "Largest island (pieces)",
+  "legacy_islands.config.max_island_pieces.tooltip": "Most islands are one or two pieces; larger shapes are rarer and can use up to this many pieces.",
   "legacy_islands.config.coast_roughness": "Edge roughness",
-  "legacy_islands.config.coast_roughness.tooltip": "How much the square edges of each island wobble, as a percentage of its half width.",
-
-  "legacy_islands.config.min_distance": "Minimum distance",
-  "legacy_islands.config.min_distance.tooltip": "Minimum open water between two neighbouring islands, in blocks.",
-  "legacy_islands.config.max_distance": "Maximum distance",
-  "legacy_islands.config.max_distance.tooltip": "Maximum open water between two neighbouring islands, in blocks."
+  "legacy_islands.config.coast_roughness.tooltip": "How much the coast of each island wobbles, as a percentage of half the piece width.",
+  "legacy_islands.config.land_percent": "Land amount (%)",
+  "legacy_islands.config.land_percent.tooltip": "Share of the ocean grid covered by island pieces. Islands never touch each other, so very high values cannot be reached."
 }

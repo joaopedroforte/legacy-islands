@@ -38,12 +38,12 @@ public class IslandsConfigScreen extends Screen {
 
 	private static final List<IntOption> ISLANDS = List.of(
 		new IntOption("island_size_chunks", s -> s.islandSizeChunks, (s, v) -> s.islandSizeChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS),
+		new IntOption("max_island_pieces", s -> s.maxIslandPieces, (s, v) -> s.maxIslandPieces = v, 1, IslandSettings.MAX_ISLAND_PIECES),
 		new IntOption("coast_roughness", s -> s.coastRoughness, (s, v) -> s.coastRoughness = v, 0, 20)
 	);
 
 	private static final List<IntOption> LAYOUT = List.of(
-		new IntOption("min_distance", s -> s.minDistance, (s, v) -> s.minDistance = v, 16, IslandSettings.MAX_DISTANCE),
-		new IntOption("max_distance", s -> s.maxDistance, (s, v) -> s.maxDistance = v, 16, IslandSettings.MAX_DISTANCE)
+		new IntOption("land_percent", s -> s.landPercent, (s, v) -> s.landPercent = v, 1, IslandSettings.MAX_LAND_PERCENT)
 	);
 
 	private final Screen parent;

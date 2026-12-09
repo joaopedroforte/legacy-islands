@@ -22,8 +22,6 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
 public final class IslandRewriteRule {
 	/** Noises that decide the biome temperature and humidity. */
 	private static final Set<ResourceKey<NormalNoise>> CLIMATE_NOISES = Set.of(Noises.TEMPERATURE, Noises.VEGETATION);
-	/** Noises that shape the terrain together with continentalness. */
-	private static final Set<ResourceKey<NormalNoise>> TERRAIN_NOISES = Set.of(Noises.EROSION, Noises.RIDGE);
 
 	private final IslandLayout layout;
 
@@ -70,10 +68,11 @@ public final class IslandRewriteRule {
 						return new IslandDensityFunction(noise, layout, IslandDensityFunction.Mode.CLIMATE);
 					}
 				}
-				for (ResourceKey<NormalNoise> key : TERRAIN_NOISES) {
-					if (holder.is(key)) {
-						return new IslandDensityFunction(noise, layout, IslandDensityFunction.Mode.TERRAIN);
-					}
+				if (holder.is(Noises.EROSION)) {
+					return new IslandDensityFunction(noise, layout, IslandDensityFunction.Mode.EROSION);
+				}
+				if (holder.is(Noises.RIDGE)) {
+					return new IslandDensityFunction(noise, layout, IslandDensityFunction.Mode.RIDGES);
 				}
 				return noise;
 			}

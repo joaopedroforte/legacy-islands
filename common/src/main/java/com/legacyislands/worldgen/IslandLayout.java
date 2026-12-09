@@ -21,7 +21,10 @@ import net.minecraft.world.level.levelgen.synth.SimplexNoise;
  * that would touch an island of a neighbouring region are removed from the region that ranks lower,
  * so regions never need to agree on anything else and any region can be built on demand.
  *
- * <p>Each island samples the vanilla climate and terrain noises with its own random offset, so
+ * <p>Open sea cells can also hold an islet: a small rectangular island placed inside the cell with
+ * a margin of water on every side, so islets never touch the main islands or each other.
+ *
+ * <p>Each island and islet samples the vanilla climate and terrain noises with its own random offset, so
  * every island looks like a different part of a vanilla world. The open sea uses the noises
  * without any offset, so ocean biomes, water colours and the sea floor flow continuously from one
  * island to the next. Under the water near each coast the island's terrain values fade into the
@@ -34,6 +37,8 @@ public final class IslandLayout {
 	/** Range used for island interiors, from near-inland to far-inland terrain. */
 	static final float LAND_MIN = -0.1F;
 	static final float LAND_MAX = 0.8F;
+	/** Lowest land value on islets. Higher than on islands, so small islets never sink below the sea. */
+	private static final float ISLET_LAND_MIN = 0.05F;
 	/** Range used for the open sea: from deep ocean up to regular ocean, never shallow enough for land. */
 	static final float SEA_MIN = -1.0F;
 	static final float SEA_MAX = -0.3F;
@@ -52,14 +57,27 @@ public final class IslandLayout {
 	/** Width of one cell, in blocks. */
 	private final int cellSize;
 	private final int maxPieces;
+	private final int spawnPieces;
+	private final int onePieceWeight;
+	private final int twoPieceWeight;
+	private final int largerWeight;
 	private final double landShare;
+	private final boolean mushroomFields;
+	/** Highest land continentalness on main islands and on islets. */
+	private final float islandLandMax;
+	private final float isletLandMax;
+	private final double isletShare;
+	private final int isletMinChunks;
+	private final int isletMaxChunks;
+	/** Water kept between an islet and the border of its cell, in blocks. */
+	private final int isletMargin;
 	/** Largest distance the coast moves in or out because of its wobble, in blocks. */
 	private final double wobble;
 	/** Width of the underwater slope outside the coast. */
 	private final double ramp;
 	/** Distance over which the terrain rises from the beach to the interior. */
 	private final double inland;
-	/** Distance from the coast over which the island terrain noises fade into the sea values. */
+	/** Largest distance from the coast over which the island terrain noises fade into the sea values. */
 	private final double terrainBlend;
 	/** Mushroom fields fade in between one and two times this distance from a coast. */
 	private final double border;
@@ -74,35 +92,56 @@ public final class IslandLayout {
 		this.seed = seed;
 		this.cellSize = values.islandSizeChunks * 16;
 		this.maxPieces = values.maxIslandPieces;
+		this.spawnPieces = values.spawnIslandPieces;
+		this.onePieceWeight = values.onePieceWeight;
+		this.twoPieceWeight = values.twoPieceWeight;
+		this.largerWeight = values.largerWeight;
 		this.landShare = values.landPercent / 100.0;
+		this.mushroomFields = values.mushroomFields;
+		this.islandLandMax = LAND_MIN + (LAND_MAX - LAND_MIN) * values.islandHeight / 100.0F;
+		this.isletLandMax = ISLET_LAND_MIN + (LAND_MAX - ISLET_LAND_MIN) * values.isletHeight / 100.0F;
+		this.isletShare = values.isletPercent / 100.0;
+		this.isletMinChunks = values.isletMinChunks;
+		this.isletMaxChunks = values.isletMaxChunks;
 
 		double halfSize = cellSize / 2.0;
 		this.wobble = halfSize * values.coastRoughness / 100.0;
 		// Two islands are at least one cell apart. Every effect around a coast ends before the
 		// middle of that gap, so the owner of a position can change there without any seam.
 		double reach = Math.max(1.0, halfSize - wobble - 1.0);
-		this.ramp = Math.min(Math.max(halfSize * 0.08, 12.0), reach);
+		this.ramp = Math.min(values.shoreSlope, reach);
 		this.inland = Math.min(Math.max(halfSize * 0.05, 6.0), Math.min(64.0, halfSize));
 		this.terrainBlend = Math.min(64.0, reach);
 		this.border = halfSize;
+		// Islets keep enough water around them for both slopes and wobbles to end before meeting.
+		this.isletMargin = (int) Math.ceil(2.0 * (ramp + wobble)) + 2;
 		this.coastNoise = new SimplexNoise(new XoroshiroRandomSource(seed ^ 0x4C65676163794973L));
 	}
 
 	/**
-	 * A single island, made of one or more pieces.
+	 * A single island, made of one or more pieces, or an islet.
 	 *
-	 * @param shiftX climate offset used on the island
+	 * @param shiftX  climate offset used on the island
+	 * @param landMin lowest continentalness on its land
+	 * @param landMax highest continentalness on its land, which limits how tall the terrain gets
+	 * @param islet   true for islets, whose terrain is kept clear of swamps and river valleys
 	 */
-	public record Island(int shiftX, int shiftZ) {
+	public record Island(int shiftX, int shiftZ, float landMin, float landMax, boolean islet) {
+	}
+
+	/** An islet: a small rectangle of land inside an open sea cell, in block coordinates. */
+	private record Islet(int minX, int minZ, int maxX, int maxZ, Island island) {
 	}
 
 	/**
 	 * Where a position is relative to the closest island.
 	 *
-	 * @param owner the closest island, or null in open sea far from every island
-	 * @param edge  distance from the coast in blocks: positive on land, negative in the water
+	 * @param owner      the closest island or islet, or null in open sea far from all of them
+	 * @param edge       distance from the coast in blocks: positive on land, negative in the water
+	 * @param blendWidth how far into the water the owner's terrain values reach at this position.
+	 *                   It never goes past the middle of the water towards the next coast.
 	 */
-	public record Spot(Island owner, double edge) {
+	public record Spot(Island owner, double edge, double blendWidth) {
 	}
 
 	// ------------------------------------------------------------------------------------------
@@ -114,6 +153,7 @@ public final class IslandLayout {
 		int cellX = cellOf(x);
 		int cellZ = cellOf(z);
 		Island here = islandAt(cellX, cellZ);
+		double wobbleHere = coastWobble(x, z);
 
 		if (here != null) {
 			// On a piece: the coast is the nearest neighbouring cell that is water. Cells further
@@ -126,25 +166,60 @@ public final class IslandLayout {
 					}
 				}
 			}
-			return new Spot(here, edge + coastWobble(x, z));
+			return new Spot(here, edge + wobbleHere, terrainBlend);
 		}
 
-		// In the water: the owner is the island with the closest piece.
-		Island owner = null;
-		double distance = cellSize;
+		// On the islet of this cell.
+		Islet own = isletAt(cellX, cellZ);
+		if (own != null && x >= own.minX && x <= own.maxX && z >= own.minZ && z <= own.maxZ) {
+			double inside = Math.min(Math.min(x - own.minX, own.maxX - x), Math.min(z - own.minZ, own.maxZ - z));
+			return new Spot(own.island, inside + wobbleHere, terrainBlend);
+		}
+
+		// In the water: find the closest and second closest coast among nearby pieces and islets.
+		Island first = null;
+		Island second = null;
+		double firstDistance = cellSize;
+		double secondDistance = cellSize;
 		for (int dz = -1; dz <= 1; dz++) {
 			for (int dx = -1; dx <= 1; dx++) {
 				Island island = islandAt(cellX + dx, cellZ + dz);
+				double d;
 				if (island != null) {
-					double d = distanceToCell(x, z, cellX + dx, cellZ + dz);
-					if (d < distance) {
-						distance = d;
-						owner = island;
+					d = distanceToCell(x, z, cellX + dx, cellZ + dz);
+				} else {
+					Islet islet = isletAt(cellX + dx, cellZ + dz);
+					if (islet == null) {
+						continue;
 					}
+					island = islet.island;
+					d = distanceToRect(x, z, islet);
+				}
+				// Keep the two closest different islands (an island can show up with several pieces).
+				if (island == first) {
+					firstDistance = Math.min(firstDistance, d);
+				} else if (d < firstDistance) {
+					if (first != null) {
+						second = first;
+						secondDistance = firstDistance;
+					}
+					first = island;
+					firstDistance = d;
+				} else if (island == second) {
+					secondDistance = Math.min(secondDistance, d);
+				} else if (d < secondDistance) {
+					second = island;
+					secondDistance = d;
 				}
 			}
 		}
-		return owner == null ? new Spot(null, -cellSize) : new Spot(owner, coastWobble(x, z) - distance);
+		if (first == null) {
+			return new Spot(null, -cellSize, 0.0);
+		}
+		// Halfway to the next coast both coasts are equally far away. Ending the blend there lets
+		// the owner change without a seam.
+		double halfway = (firstDistance + Math.min(secondDistance, cellSize)) / 2.0 - wobbleHere;
+		return new Spot(first, wobbleHere - firstDistance, Math.min(terrainBlend, halfway));
 	}
 
 	/**
@@ -153,7 +228,7 @@ public final class IslandLayout {
 	 * @param blend how far into the water the island value fades out, 0 for a clean switch at the coast
 	 */
 	public boolean usesIsland(Spot spot, boolean blend) {
-		return spot.owner != null && (blend ? spot.edge > -terrainBlend : spot.edge >= 0.0);
+		return spot.owner != null && (blend ? spot.edge > -spot.blendWidth : spot.edge >= 0.0);
 	}
 
 	/** True when the unshifted noise values are needed at this spot. */
@@ -170,18 +245,34 @@ public final class IslandLayout {
 		return spot.edge >= 0.0 ? island : sea;
 	}
 
+	/** Erosion: see {@link #terrain}. Islets avoid the flattest values, which sit at sea level. */
+	public float erosion(Spot spot, float island, float sea) {
+		if (spot.owner != null && spot.owner.islet) {
+			island = remap(island, -1.0F, 1.0F, -0.35F, 0.4F);
+		}
+		return terrain(spot, island, sea);
+	}
+
+	/** Ridges: see {@link #terrain}. Islets avoid the values that carve river valleys. */
+	public float ridges(Spot spot, float island, float sea) {
+		if (spot.owner != null && spot.owner.islet) {
+			island = 0.3F + 0.3F * Math.min(1.0F, Math.abs(island));
+		}
+		return terrain(spot, island, sea);
+	}
+
 	/**
 	 * Mixes a terrain value (erosion or ridges): the island's own value on land, the sea value in
 	 * open water, and a smooth blend under the water near the coast so the shore has no cliffs.
 	 */
-	public float terrain(Spot spot, float island, float sea) {
+	private float terrain(Spot spot, float island, float sea) {
 		if (spot.edge >= 0.0) {
 			return island;
 		}
-		if (spot.owner == null || spot.edge <= -terrainBlend) {
+		if (spot.owner == null || spot.edge <= -spot.blendWidth) {
 			return sea;
 		}
-		return lerp(smooth(1.0 + spot.edge / terrainBlend), sea, island);
+		return lerp(smooth(1.0 + spot.edge / spot.blendWidth), sea, island);
 	}
 
 	/**
@@ -194,7 +285,7 @@ public final class IslandLayout {
 		double edge = spot.edge;
 		if (edge >= 0.0) {
 			// Land: normal terrain that quickly reaches its full height away from the coast.
-			float land = remap(island, -0.8F, 0.8F, LAND_MIN, LAND_MAX);
+			float land = remap(island, -0.8F, 0.8F, spot.owner.landMin, spot.owner.landMax);
 			return lerp(smooth(edge / inland), SHORE, land);
 		}
 
@@ -208,7 +299,7 @@ public final class IslandLayout {
 
 		// Vanilla mushroom fields still appear in the open sea, but fade out before they could
 		// come close enough to connect to an island.
-		if (global < MUSHROOM_THRESHOLD) {
+		if (mushroomFields && global < MUSHROOM_THRESHOLD) {
 			return lerp(smooth((-edge - border) / border), sea, global);
 		}
 		return sea;
@@ -232,6 +323,13 @@ public final class IslandLayout {
 		return Math.max(dx, dz);
 	}
 
+	/** Distance from a position to an islet, measured as the larger of the two axes. 0 inside it. */
+	private static double distanceToRect(int x, int z, Islet islet) {
+		int dx = Math.max(0, Math.max(islet.minX - x, x - islet.maxX));
+		int dz = Math.max(0, Math.max(islet.minZ - z, z - islet.maxZ));
+		return Math.max(dx, dz);
+	}
+
 	/** Moves the coast in or out a little so the edges do not look ruler straight. */
 	private double coastWobble(int x, int z) {
 		if (wobble <= 0.0) {
@@ -252,6 +350,19 @@ public final class IslandLayout {
 
 	/** The island a cell belongs to, or null when the cell is open sea. */
 	private Island islandAt(int cellX, int cellZ) {
+		Region region = regionFor(cellX, cellZ);
+		int index = region.cells[localIndex(cellX - regionOrigin(region.x), cellZ - regionOrigin(region.z))];
+		return index < 0 ? null : region.islands[index];
+	}
+
+	/** The islet inside an open sea cell, or null when it has none. */
+	private Islet isletAt(int cellX, int cellZ) {
+		Region region = regionFor(cellX, cellZ);
+		return region.islets[localIndex(cellX - regionOrigin(region.x), cellZ - regionOrigin(region.z))];
+	}
+
+	/** The region holding a cell, built on first use. */
+	private Region regionFor(int cellX, int cellZ) {
 		int regionX = regionOf(cellX);
 		int regionZ = regionOf(cellZ);
 		Region region = lastRegion;
@@ -266,8 +377,7 @@ public final class IslandLayout {
 			}
 			lastRegion = region;
 		}
-		int index = region.cells[localIndex(cellX - regionOrigin(regionX), cellZ - regionOrigin(regionZ))];
-		return index < 0 ? null : region.islands[index];
+		return region;
 	}
 
 	/** Region containing a cell. Region 0 is centred on cell 0, so the spawn island is far from its borders. */
@@ -287,8 +397,8 @@ public final class IslandLayout {
 		return ((long) regionX << 32) | (regionZ & 0xFFFFFFFFL);
 	}
 
-	/** Final cell contents of a region and the islands it holds. */
-	private record Region(int x, int z, int[] cells, Island[] islands) {
+	/** Final cell contents of a region: the island of every cell and the islet of every sea cell. */
+	private record Region(int x, int z, int[] cells, Island[] islands, Islet[] islets) {
 	}
 
 	/**
@@ -346,14 +456,42 @@ public final class IslandLayout {
 		for (int i = 0; i < count; i++) {
 			if (!removed[i]) {
 				long hash = hash(regionX, regionZ, i);
-				islands[renumber[i]] = new Island(climateShift(hash, 1), climateShift(hash, 2));
+				islands[renumber[i]] = new Island(climateShift(hash, 1), climateShift(hash, 2), LAND_MIN, islandLandMax, false);
 			}
 		}
 		int[] cells = new int[own.length];
+		Islet[] islets = new Islet[own.length];
 		for (int i = 0; i < own.length; i++) {
 			cells[i] = own[i] < 0 ? -1 : renumber[own[i]];
+			if (cells[i] < 0) {
+				islets[i] = makeIslet(regionOrigin(regionX) + i % REGION_CELLS, regionOrigin(regionZ) + i / REGION_CELLS);
+			}
 		}
-		return new Region(regionX, regionZ, cells, islands);
+		return new Region(regionX, regionZ, cells, islands, islets);
+	}
+
+	/**
+	 * Rolls the islet of an open sea cell. Its size and position only depend on the seed and the
+	 * cell, and it always keeps {@link #isletMargin} blocks of water to the cell border.
+	 */
+	private Islet makeIslet(int cellX, int cellZ) {
+		int room = cellSize - 2 * isletMargin;
+		if (isletShare <= 0.0 || room < 16) {
+			return null;
+		}
+		RandomSource random = new XoroshiroRandomSource(hash(cellX, cellZ, 0x49534C4554L));
+		if (random.nextDouble() >= isletShare) {
+			return null;
+		}
+		int largest = Math.min(isletMaxChunks, room / 16);
+		int smallest = Math.min(isletMinChunks, largest);
+		int width = (smallest + random.nextInt(largest - smallest + 1)) * 16;
+		int depth = (smallest + random.nextInt(largest - smallest + 1)) * 16;
+		int minX = cellX * cellSize - cellSize / 2 + isletMargin + random.nextInt(room - width + 1);
+		int minZ = cellZ * cellSize - cellSize / 2 + isletMargin + random.nextInt(room - depth + 1);
+		long hash = random.nextLong();
+		Island island = new Island(climateShift(hash, 1), climateShift(hash, 2), ISLET_LAND_MIN, isletLandMax, true);
+		return new Islet(minX, minZ, minX + width, minZ + depth, island);
 	}
 
 	/** Region ranking used to settle islands that would touch across a region border. */
@@ -379,13 +517,13 @@ public final class IslandLayout {
 		RandomSource random = new XoroshiroRandomSource(hash(regionX, regionZ, 0x5343415454L));
 		int[] cells = new int[REGION_CELLS * REGION_CELLS];
 		Arrays.fill(cells, -1);
-		int[] shape = new int[maxPieces];
+		int[] shape = new int[Math.max(maxPieces, spawnPieces)];
 		int islands = 0;
 		int land = 0;
 
 		// The spawn region starts with the largest allowed island around the world origin.
 		if (regionX == 0 && regionZ == 0) {
-			int size = growShape(random, cells, REGION_CELLS / 2, REGION_CELLS / 2, maxPieces, shape);
+			int size = growShape(random, cells, REGION_CELLS / 2, REGION_CELLS / 2, spawnPieces, shape);
 			land += place(cells, shape, size, islands++);
 		}
 
@@ -402,11 +540,14 @@ public final class IslandLayout {
 		return cells;
 	}
 
-	/** Picks a number of pieces: single pieces are the most common, then pairs, then larger shapes. */
+	/** Picks a number of pieces, using the configured weight of each size. */
 	private int pickSize(RandomSource random) {
 		int total = 0;
 		for (int size = 1; size <= maxPieces; size++) {
 			total += sizeWeight(size);
+		}
+		if (total <= 0) {
+			return 1;
 		}
 		int roll = random.nextInt(total);
 		for (int size = 1; size <= maxPieces; size++) {
@@ -418,8 +559,8 @@ public final class IslandLayout {
 		return 1;
 	}
 
-	private static int sizeWeight(int size) {
-		return size == 1 ? 8 : size == 2 ? 6 : 1;
+	private int sizeWeight(int size) {
+		return size == 1 ? onePieceWeight : size == 2 ? twoPieceWeight : largerWeight;
 	}
 
 	/**
@@ -483,7 +624,7 @@ public final class IslandLayout {
 		return (int) Math.floorMod(mix(hash ^ salt * 0x9E3779B97F4A7C15L), 2L * CLIMATE_SHIFT + 1) - CLIMATE_SHIFT;
 	}
 
-	/** Deterministic 64 bit hash of a region, mixed with the world seed. */
+	/** Deterministic 64 bit hash of a region or cell, mixed with the world seed. */
 	private long hash(int regionX, int regionZ, long salt) {
 		return mix(seed ^ (regionX * 0x9E3779B97F4A7C15L) ^ (regionZ * 0xC2B2AE3D27D4EB4FL) ^ (salt * 0x165667B19E3779F9L));
 	}

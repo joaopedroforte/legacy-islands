@@ -24,8 +24,10 @@ public record IslandDensityFunction(DensityFunction input, IslandLayout layout, 
 		CONTINENTS,
 		/** Temperature and humidity: island value on land, shared sea value in the water. */
 		CLIMATE,
-		/** Erosion and ridges: island value on land, fading into the sea value under the water. */
-		TERRAIN
+		/** Erosion: island value on land, fading into the sea value under the water. */
+		EROSION,
+		/** Ridges: island value on land, fading into the sea value under the water. */
+		RIDGES
 	}
 
 	@Override
@@ -65,12 +67,13 @@ public record IslandDensityFunction(DensityFunction input, IslandLayout layout, 
 			return switch (mode) {
 				case CONTINENTS -> layout.continentalness(spot, island, sea);
 				case CLIMATE -> layout.climate(spot, island, sea);
-				case TERRAIN -> layout.terrain(spot, island, sea);
+				case EROSION -> layout.erosion(spot, island, sea);
+				case RIDGES -> layout.ridges(spot, island, sea);
 			};
 		}
 
 		private boolean usesIsland(IslandLayout.Spot spot) {
-			return layout.usesIsland(spot, mode == Mode.TERRAIN);
+			return layout.usesIsland(spot, mode == Mode.EROSION || mode == Mode.RIDGES);
 		}
 
 		@Override

@@ -1,0 +1,21 @@
+// Shared settings for both loader subprojects.
+subprojects {
+    apply plugin: 'java'
+
+    version = "${mod_version}+${minecraft_version}"
+    group = mod_group
+    base.archivesName = "legacy-islands-${project.name}"
+
+    java {
+        toolchain.languageVersion = JavaLanguageVersion.of(25)
+    }
+
+    // Both loaders compile the shared code that lives in /common.
+    sourceSets.main.java.srcDir rootProject.file('common/src/main/java')
+    sourceSets.main.resources.srcDir rootProject.file('common/src/main/resources')
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 25
+    }
+}

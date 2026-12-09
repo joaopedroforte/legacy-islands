@@ -1,0 +1,63 @@
+# Legacy Islands
+
+Legacy Islands replaces the overworld terrain with an endless ocean scattered with islands. Each island is its own little world, cut off from the rest by open water.
+
+## Features
+
+- **An ocean world.** The overworld becomes a sea of separate islands, from tiny islets to large landmasses, with stretches of open water between them.
+- **Every island is unique.** Biomes are rolled independently for each island, so neighbouring islands can look and feel completely different.
+- **A fair start.** Players always begin on a generously sized island.
+- **Vanilla content intact.** All vanilla biomes and structures keep generating. The Nether and the End are not changed.
+- **Mod friendly.** Biomes and structures added by other mods or datapacks keep working.
+- **Server-side.** Only the server, or the host in singleplayer, needs the mod installed. Players joining do not need it.
+- **Configurable.** Island sizes, how often each size appears, the spacing between islands and more can be changed from an in-game settings screen or from the config file.
+- **Lightweight.** No dependencies and no extra libraries. Built to keep world generation fast.
+
+## Usage
+
+### Singleplayer
+
+When creating a new world, open the **World** tab and switch **World Type** to **Legacy Islands**. Use the **Customize** button next to it to adjust the island settings before the world is created.
+
+### Dedicated server
+
+Install the mod on the server and set the level type in `server.properties` before the world is generated:
+
+```
+level-type=legacy_islands:islands
+```
+
+Settings for new worlds are read from `config/legacy_islands.json`.
+
+### Settings
+
+The settings screen is available from:
+
+- the **Customize** button on the world creation screen,
+- **Mod Menu** on Fabric (optional, not required to run the mod),
+- the **Mods** list on NeoForge.
+
+A world remembers the settings it was created with, so changing them later only affects new worlds.
+
+## Supported versions
+
+| Loader   | Minecraft |
+|----------|-----------|
+| Fabric   | 26.3      |
+| NeoForge | 26.3      |
+
+The Fabric version does not need Fabric API.
+
+## Building
+
+Requires Java 25.
+
+```
+./gradlew build
+```
+
+The finished jars are placed in `fabric/build/libs` and `neoforge/build/libs`.
+
+## License
+
+Released under the MIT License. See [LICENSE](LICENSE).

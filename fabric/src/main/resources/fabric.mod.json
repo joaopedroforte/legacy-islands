@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "legacy_islands",
+  "version": "${version}",
+  "name": "Legacy Islands",
+  "description": "Replaces overworld generation with an ocean world made of many independent islands.",
+  "authors": ["joaopedroforte"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.legacyislands.fabric.LegacyIslandsFabric"
+    ],
+    "modmenu": [
+      "com.legacyislands.fabric.ModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    "legacy_islands.mixins.json",
+    "legacy_islands.fabric.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "minecraft": "~26.3",
+    "java": ">=25"
+  }
+}

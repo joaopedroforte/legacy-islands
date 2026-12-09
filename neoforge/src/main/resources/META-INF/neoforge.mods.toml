@@ -1,0 +1,29 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "MIT"
+
+[[mods]]
+modId = "legacy_islands"
+version = "${version}"
+displayName = "Legacy Islands"
+authors = "joaopedroforte"
+description = '''
+Replaces overworld generation with an ocean world made of many independent islands.
+'''
+
+[[mixins]]
+config = "legacy_islands.mixins.json"
+
+[[dependencies.legacy_islands]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.3,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.legacy_islands]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${minecraft_version},26.4)"
+ordering = "NONE"
+side = "BOTH"

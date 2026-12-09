@@ -17,7 +17,7 @@ public final class LegacyIslandsConfig {
 
 	public static synchronized void init(Path configDirectory) {
 		file = configDirectory.resolve("legacy_islands.json");
-		current = IslandSettings.read(file);
+		current = IslandSettings.read(file, true);
 		// Write the file back so new options always appear in it.
 		current.write(file);
 	}

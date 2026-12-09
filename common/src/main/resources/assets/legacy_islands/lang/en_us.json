@@ -5,45 +5,16 @@
   "legacy_islands.config.note": "Changes apply to newly created worlds only.",
   "legacy_islands.config.reset": "Reset Defaults",
 
-  "legacy_islands.config.section.sizes": "Island Sizes (chunks across)",
-  "legacy_islands.config.section.chances": "Island Chances (relative weights)",
-  "legacy_islands.config.section.layout": "Layout",
+  "legacy_islands.config.section.islands": "Islands",
+  "legacy_islands.config.section.layout": "Distance Between Islands (blocks)",
 
-  "legacy_islands.config.tiny_min_chunks": "Tiny island, minimum size",
-  "legacy_islands.config.tiny_min_chunks.tooltip": "Smallest possible width of a tiny island, in chunks.",
-  "legacy_islands.config.tiny_max_chunks": "Tiny island, maximum size",
-  "legacy_islands.config.tiny_max_chunks.tooltip": "Largest possible width of a tiny island, in chunks.",
-  "legacy_islands.config.small_chunks": "Small island size",
-  "legacy_islands.config.small_chunks.tooltip": "Width of a small island, in chunks.",
-  "legacy_islands.config.medium_chunks": "Medium island size",
-  "legacy_islands.config.medium_chunks.tooltip": "Width of a medium island, in chunks.",
-  "legacy_islands.config.large_chunks": "Large island size",
-  "legacy_islands.config.large_chunks.tooltip": "Width of a large island, in chunks.",
-
-  "legacy_islands.config.tiny_chance": "Tiny island chance",
-  "legacy_islands.config.tiny_chance.tooltip": "Relative chance of placing a tiny island.",
-  "legacy_islands.config.small_chance": "Small island chance",
-  "legacy_islands.config.small_chance.tooltip": "Relative chance of placing a small island.",
-  "legacy_islands.config.medium_chance": "Medium island chance",
-  "legacy_islands.config.medium_chance.tooltip": "Relative chance of placing a medium island.",
-  "legacy_islands.config.large_chance": "Large island chance",
-  "legacy_islands.config.large_chance.tooltip": "Relative chance of placing a large island.",
-  "legacy_islands.config.none_chance": "Empty ocean chance",
-  "legacy_islands.config.none_chance.tooltip": "Relative chance of leaving a spot as open ocean.",
-
-  "legacy_islands.config.min_distance": "Minimum distance",
-  "legacy_islands.config.min_distance.tooltip": "Minimum open water between two islands, in blocks.",
-  "legacy_islands.config.max_distance": "Maximum distance",
-  "legacy_islands.config.max_distance.tooltip": "Maximum open water between an island and its nearest neighbour, in blocks.",
+  "legacy_islands.config.island_size_chunks": "Island size (chunks across)",
+  "legacy_islands.config.island_size_chunks.tooltip": "Width of every island, in chunks. Islands are square.",
   "legacy_islands.config.coast_roughness": "Edge roughness",
   "legacy_islands.config.coast_roughness.tooltip": "How much the square edges of each island wobble, as a percentage of its half width.",
 
-  "legacy_islands.config.spawn_island": "Spawn island",
-  "legacy_islands.config.spawn_island.tooltip": "Type of island the player starts on.",
-
-  "legacy_islands.island_kind.tiny": "Tiny",
-  "legacy_islands.island_kind.small": "Small",
-  "legacy_islands.island_kind.medium": "Medium",
-  "legacy_islands.island_kind.large": "Large",
-  "legacy_islands.island_kind.none": "None"
+  "legacy_islands.config.min_distance": "Minimum distance",
+  "legacy_islands.config.min_distance.tooltip": "Minimum open water between two neighbouring islands, in blocks.",
+  "legacy_islands.config.max_distance": "Maximum distance",
+  "legacy_islands.config.max_distance.tooltip": "Maximum open water between two neighbouring islands, in blocks."
 }

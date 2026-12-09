@@ -4,10 +4,11 @@ Minecraft Java mod that replaces overworld generation with randomly scattered is
 square pieces on an ocean grid, inspired by the limited worlds of the old console (Xbox 360
 Legacy) editions. Each island samples a different part of the vanilla biome layout, so every
 island behaves like a small world of its own, while the ocean between them is one continuous
-vanilla sea. Only the overworld of the "Legacy Islands" world type is affected; the Nether, the
-End and every other world type are untouched.
+vanilla sea. Small islets are scattered in the open sea cells between the main islands. Only the
+overworld of the "Legacy Islands" world type is affected; the Nether, the End and every other world
+type are untouched.
 
-Current version: 1.3.0 for Minecraft 26.3, on Fabric and NeoForge.
+Current version: 1.4.0 for Minecraft 26.3, on Fabric and NeoForge.
 
 ## Project rules
 
@@ -105,14 +106,15 @@ identity memo so shared subtrees are rewritten once). It inlines references, lea
 |------------------------------|------------|-----------|
 | `continentalness`            | CONTINENTS | island offset on land, unshifted in the water, reshaped by `IslandLayout.continentalness` |
 | `temperature`, `vegetation`  | CLIMATE    | island offset on land, unshifted in the water, clean switch at the coast (`IslandLayout.climate`) |
-| `erosion`, `ridge`           | TERRAIN    | island offset on land, fading into the unshifted value under the water (`IslandLayout.terrain`) |
+| `erosion`                    | EROSION    | island offset on land, fading into the unshifted value under the water (`IslandLayout.erosion`) |
+| `ridge`                      | RIDGES     | same as erosion (`IslandLayout.ridges`) |
 
 Everything else (caves, ores, aquifer noises, additions by other mods) is left unchanged.
 
 ### IslandDensityFunction
 
 A record `(input, layout, mode)`. For each column its sampler asks `IslandLayout.spotAt(x, z)` for
-a `Spot(owner, edge)`. It samples the input moved by the owner's climate offset where
+a `Spot(owner, edge, blendWidth)`. It samples the input moved by the owner's climate offset where
 `usesIsland` is true, the unshifted input where `usesSea` is true (`edge < 0`), and combines the
 two with the mode's function. Volume sampling looks at all columns first: a volume entirely on one
 island samples once with a shifted `DensityVolume`, a volume entirely at sea samples the plain
@@ -138,15 +140,23 @@ Regions:
 - `scatterIslands(rx, rz)` fills one region on its own, with a `XoroshiroRandomSource` seeded by a
   hash of the world seed and region position. It tries up to `3 * 256` random start cells until the
   land count reaches `cells * landPercent / 100 * (0.8 .. 1.2)` (per-region variation). Each try
-  picks a size (weights: 1 piece 8, 2 pieces 6, each larger size up to `maxIslandPieces` 1) and
+  picks a size (weights `onePieceWeight`, `twoPieceWeight`, and `largerWeight` for each size from 3
+  up to `maxIslandPieces`; if all are 0 it picks 1) and
   grows a shape from the start cell by adding random side neighbours. Only "free" cells are used
   (the cell and its 8 neighbours are sea), which enforces the one-cell gap inside the region.
-- The spawn region (0, 0) first grows an island of `maxIslandPieces` pieces from cell 0, so the
+- The spawn region (0, 0) first grows an island of `spawnIslandPieces` pieces from cell 0, so the
   vanilla spawn search near the origin always lands on it.
 - `buildRegion` scatters the region and its 8 neighbours, then removes every island of the region
   that touches (8-neighbourhood) land of a neighbouring region that outranks it. Rank is a seed
   hash per region; the spawn region has `Long.MAX_VALUE` so its islands are never removed. Each kept
-  island gets an `Island(shiftX, shiftZ)` climate offset in `[-1,000,000, 1,000,000]`.
+  island gets an `Island(shiftX, shiftZ, landMin, landMax, islet)` with a climate offset in
+  `[-1,000,000, 1,000,000]`.
+- Every final sea cell rolls an islet in `makeIslet` (own random generator from the cell hash, chance
+  `isletPercent`). Width and depth are picked separately in whole chunks between `isletMinChunks`
+  and `isletMaxChunks`, limited to the room left after `isletMargin = ceil(2 * (ramp + wobble)) + 2`
+  blocks of water on every side of the cell (no islets when less than one chunk fits). The islet is
+  placed at a random spot in that room, so it never touches a main island or another islet. Each
+  islet is its own `Island` with its own climate offset and `islet = true`.
 - Built regions are kept in a `ConcurrentHashMap` (emptied when it reaches 1024 entries) plus a
   volatile last-region shortcut. Everything is a pure function of the seed, so any region can be
   rebuilt at any time and from any thread.
@@ -155,40 +165,61 @@ Coast distance (`spotAt`):
 
 - On a land cell: `edge` = Chebyshev distance to the nearest of the 8 neighbouring sea cells
   (capped at `cellSize`), owner = that cell's island.
-- On a sea cell: owner = island with the nearest piece among the 8 neighbours, `edge` = minus that
-  distance; with no land neighbour the owner is null and `edge = -cellSize`.
+- Inside the islet of the current sea cell: `edge` = distance to the islet border, owner = the islet.
+- Otherwise (water): the closest and second closest different islands among the pieces and islets
+  of the 3 x 3 cells are found. Owner = closest, `edge` = minus its distance; with nothing nearby the
+  owner is null and `edge = -cellSize`. `Spot.blendWidth = min(terrainBlend, (d1 + min(d2, cellSize)) / 2 - wobble)`,
+  so the underwater terrain blend always ends halfway to the next coast and the owner can change
+  there without a seam (checked: the erosion step where the owner changes scales with distance).
 - A coast wobble is added: `wobble * (0.55 * broad + 0.3 * bays + 0.15 * detail)` from one simplex
   noise in world coordinates (scales `1.5 / halfCell`, `5 / halfCell`, `1 / 24`),
   `wobble = halfCell * coastRoughness / 100`. It is continuous across cells and islands.
 
 Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
 
-- `ramp = min(max(halfCell * 0.08, 12), reach)`, `inland = min(max(halfCell * 0.05, 6), min(64, halfCell))`,
+- `ramp = min(shoreSlope, reach)`, `inland = min(max(halfCell * 0.05, 6), min(64, halfCell))`,
   `terrainBlend = min(64, reach)`, `border = halfCell`. Every coastal effect ends before the middle
   of a one-cell gap, so the owner can change there without a seam.
 - `continentalness(spot, island, global)`: land (`edge >= 0`) uses `island` remapped from
-  `[-0.8, 0.8]` to `[LAND_MIN -0.1, LAND_MAX 0.8]`, rising from `SHORE -0.12` over `inland` blocks.
+  `[-0.8, 0.8]` to the owner's `[landMin, landMax]`, rising from `SHORE -0.12` over `inland` blocks.
+  Main islands: `[LAND_MIN -0.1, -0.1 + 0.9 * islandHeight%]`. Islets: `[ISLET_LAND_MIN 0.05,
+  0.05 + 0.75 * isletHeight%]`; the higher floor keeps small islets above the sea.
   Water uses `global` remapped from `[-1.05, 0.6]` to `[SEA_MIN -1.0, SEA_MAX -0.3]` (no land can
   rise between islands), with a steep slope from `SHORE` over `ramp` blocks. Vanilla mushroom
-  fields (global below -1.05) fade in only between `border` and `2 * border` from any coast.
+  fields (global below -1.05, only when `mushroomFields` is on) fade in only between `border` and
+  `2 * border` from any coast, islets included.
 - `climate`: island value on land, unshifted value in the water. All oceans therefore share one
   continuous vanilla climate field, so ocean biomes and water colours have no borders between
   islands (verified: the largest temperature step in open sea and where the owner changes is at
   vanilla level).
-- `terrain`: island value on land, blended into the unshifted value over `terrainBlend` blocks
-  under the water, which keeps the shore free of cliffs.
+- `erosion` / `ridges`: island value on land, blended into the unshifted value over
+  `Spot.blendWidth` blocks under the water, which keeps the shore free of cliffs. On islets the
+  island value is tamed first: erosion remapped to `[-0.35, 0.4]` (no swamp-flat land at sea level)
+  and ridges to `0.3 + 0.3 * |w|` (no river valleys), so islets stay solid land. Both transforms
+  are continuous.
 
 ## Settings
 
 `IslandSettings` is a plain class with public fields, serialized with Gson:
 
-| Field              | Default | Range           | Meaning |
-|--------------------|---------|-----------------|---------|
-| `configVersion`    | 4       | -               | format version; older global configs are reset to defaults once |
-| `islandSizeChunks` | 10      | 1 to 1024       | width of one square piece (grid cell) in chunks |
-| `maxIslandPieces`  | 5       | 1 to 16         | largest island in pieces; also the spawn island size |
-| `landPercent`      | 13      | 1 to 30         | share of grid cells that are land (high values cannot be reached because islands never touch) |
-| `coastRoughness`   | 4       | 0 to 20         | coast wobble as a percentage of half the piece width |
+| Field               | Default | Range        | Meaning |
+|---------------------|---------|--------------|---------|
+| `configVersion`     | 4       | -            | format version; older global configs are reset to defaults once (new options need no bump) |
+| `islandSizeChunks`  | 10      | 1 to 1024    | width of one square piece (grid cell) in chunks |
+| `maxIslandPieces`   | 5       | 1 to 16      | largest island in pieces |
+| `spawnIslandPieces` | 5       | 1 to 16      | size of the spawn island in pieces |
+| `islandHeight`      | 100     | 0 to 100     | how tall island terrain can get, percent of full inland range |
+| `coastRoughness`    | 4       | 0 to 20      | coast wobble as a percentage of half the piece width |
+| `shoreSlope`        | 12      | 2 to 64      | underwater slope width in blocks (wider leaves less room for islets) |
+| `onePieceWeight`    | 8       | 0 to 100     | relative chance of one-piece islands |
+| `twoPieceWeight`    | 6       | 0 to 100     | relative chance of two-piece islands |
+| `largerWeight`      | 1       | 0 to 100     | relative chance of each size from 3 pieces up |
+| `landPercent`       | 13      | 1 to 30      | share of grid cells that are land (high values cannot be reached because islands never touch) |
+| `mushroomFields`    | true    | on/off       | vanilla mushroom fields in the open sea |
+| `isletPercent`      | 30      | 0 to 100     | chance for each open sea cell to hold an islet |
+| `isletMinChunks`    | 1       | 1 to 16      | smallest islet side in chunks |
+| `isletMaxChunks`    | 5       | min to 16    | largest islet side in chunks (limited by the room in a cell) |
+| `isletHeight`       | 25      | 0 to 100     | how tall islet terrain can get, percent of the islet range |
 
 - Global config: `config/legacy_islands.json`, loaded by each loader's entry point through
   `LegacyIslandsConfig.init(configDir)` and written back so new options appear. `get()` returns a copy.
@@ -199,9 +230,11 @@ Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
   layout and default values (seams against old chunks are expected).
 - `sanitize()` clamps every value, so a hand-edited file cannot break generation.
 
-`IslandsConfigScreen` edits a working copy with label + number field rows in two sections
-(Islands: piece size, largest island, edge roughness; World: land amount), with Done (validates and saves), Reset
-Defaults and Cancel. Invalid fields are shown in red and disable Done. It is opened from:
+`IslandsConfigScreen` edits a working copy. Options are declared in the `SECTIONS` list (Islands,
+Island Shapes, Islets, World); each section has number fields (`IntOption` with a range) and on/off
+buttons (`BoolOption`, a `CycleButton.onOffBuilder`). Footer: Done (saves), Reset Defaults and
+Cancel. Invalid numbers are shown in red and disable Done. Every option needs a
+`legacy_islands.config.<key>` label and a `.tooltip` translation. It is opened from:
 
 - the "Customize" button when the Legacy Islands world type is selected
   (`WorldCreationUiStateMixin` returns a `PresetEditor` from `getPresetEditor`),

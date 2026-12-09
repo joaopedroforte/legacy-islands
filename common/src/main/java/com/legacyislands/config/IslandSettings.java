@@ -24,7 +24,10 @@ import java.nio.file.Path;
 public final class IslandSettings {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
-	/** Bumped whenever the meaning of the options changes, so old config files are reset once. */
+	/**
+	 * Bumped whenever the meaning of the options changes, so old config files are reset once.
+	 * Adding new options does not need a bump: missing options simply take their defaults.
+	 */
 	public static final int CURRENT_VERSION = 4;
 	/** Upper limit for the piece size, in chunks. */
 	public static final int MAX_SIZE_CHUNKS = 1024;
@@ -32,20 +35,57 @@ public final class IslandSettings {
 	public static final int MAX_ISLAND_PIECES = 16;
 	/** Upper limit for the land amount, in percent. Pieces of different islands never touch, so more does not fit. */
 	public static final int MAX_LAND_PERCENT = 30;
+	/** Upper limit for the islet width, in chunks. */
+	public static final int MAX_ISLET_CHUNKS = 16;
 
 	public int configVersion = CURRENT_VERSION;
+
+	// Main islands.
 
 	/** Width of one square island piece, in chunks. The ocean is a grid of cells of this size. */
 	public int islandSizeChunks = 10;
 
-	/** Largest island, in pieces. Most islands are one or two pieces; larger shapes are rarer. */
+	/** Largest island, in pieces. */
 	public int maxIslandPieces = 5;
+
+	/** Size of the island players spawn on, in pieces. */
+	public int spawnIslandPieces = 5;
+
+	/** How tall island terrain can get, as a percentage of normal inland terrain. */
+	public int islandHeight = 100;
+
+	/** How much the coast wobbles, as a percentage of half the piece width. */
+	public int coastRoughness = 4;
+
+	/** Width of the underwater slope from the beach down to the sea floor, in blocks. */
+	public int shoreSlope = 12;
+
+	// How often each island size is picked. Only the ratio between the three values matters.
+
+	public int onePieceWeight = 8;
+	public int twoPieceWeight = 6;
+	/** Weight of each larger size, from three pieces up to the largest island. */
+	public int largerWeight = 1;
+
+	// World.
 
 	/** Share of the grid cells that are land, in percent. */
 	public int landPercent = 13;
 
-	/** How much the coast wobbles, as a percentage of half the piece width. */
-	public int coastRoughness = 4;
+	/** Whether vanilla mushroom fields may appear far out in the open sea. */
+	public boolean mushroomFields = true;
+
+	// Islets: small islands in the open sea between the main islands.
+
+	/** Chance for each open sea cell to hold an islet, in percent. */
+	public int isletPercent = 30;
+
+	// Width range of an islet, in chunks. Each side is picked separately.
+	public int isletMinChunks = 1;
+	public int isletMaxChunks = 5;
+
+	/** How tall islet terrain can get, as a percentage of normal inland terrain. */
+	public int isletHeight = 25;
 
 	public IslandSettings copy() {
 		return GSON.fromJson(GSON.toJson(this), IslandSettings.class).sanitize();
@@ -58,8 +98,21 @@ public final class IslandSettings {
 		configVersion = CURRENT_VERSION;
 		islandSizeChunks = clamp(islandSizeChunks, 1, MAX_SIZE_CHUNKS);
 		maxIslandPieces = clamp(maxIslandPieces, 1, MAX_ISLAND_PIECES);
-		landPercent = clamp(landPercent, 1, MAX_LAND_PERCENT);
+		spawnIslandPieces = clamp(spawnIslandPieces, 1, MAX_ISLAND_PIECES);
+		islandHeight = clamp(islandHeight, 0, 100);
 		coastRoughness = clamp(coastRoughness, 0, 20);
+		shoreSlope = clamp(shoreSlope, 2, 64);
+		onePieceWeight = clamp(onePieceWeight, 0, 100);
+		twoPieceWeight = clamp(twoPieceWeight, 0, 100);
+		largerWeight = clamp(largerWeight, 0, 100);
+		if (onePieceWeight + twoPieceWeight + largerWeight == 0) {
+			onePieceWeight = 1;
+		}
+		landPercent = clamp(landPercent, 1, MAX_LAND_PERCENT);
+		isletPercent = clamp(isletPercent, 0, 100);
+		isletMinChunks = clamp(isletMinChunks, 1, MAX_ISLET_CHUNKS);
+		isletMaxChunks = clamp(isletMaxChunks, isletMinChunks, MAX_ISLET_CHUNKS);
+		isletHeight = clamp(isletHeight, 0, 100);
 		return this;
 	}
 

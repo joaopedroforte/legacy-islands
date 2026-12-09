@@ -3,14 +3,43 @@
   "legacy_islands.config.title": "Legacy Islands Settings",
   "legacy_islands.config.note": "Changes apply to newly created worlds only.",
   "legacy_islands.config.reset": "Reset Defaults",
+
   "legacy_islands.config.section.islands": "Islands",
+  "legacy_islands.config.section.shapes": "Island Shapes (relative chance)",
+  "legacy_islands.config.section.islets": "Islets",
   "legacy_islands.config.section.layout": "World",
+
   "legacy_islands.config.island_size_chunks": "Piece size (chunks across)",
   "legacy_islands.config.island_size_chunks.tooltip": "Islands are built from square pieces of this width. Pieces that share a side form one larger island.",
   "legacy_islands.config.max_island_pieces": "Largest island (pieces)",
-  "legacy_islands.config.max_island_pieces.tooltip": "Most islands are one or two pieces; larger shapes are rarer and can use up to this many pieces.",
+  "legacy_islands.config.max_island_pieces.tooltip": "The most pieces a single island can be made of.",
+  "legacy_islands.config.spawn_island_pieces": "Spawn island (pieces)",
+  "legacy_islands.config.spawn_island_pieces.tooltip": "Size of the island at the centre of the world, where players spawn.",
+  "legacy_islands.config.island_height": "Island height (%)",
+  "legacy_islands.config.island_height.tooltip": "How tall island terrain can get. 100 allows the full height of normal inland terrain; lower values keep islands flatter.",
   "legacy_islands.config.coast_roughness": "Edge roughness",
   "legacy_islands.config.coast_roughness.tooltip": "How much the coast of each island wobbles, as a percentage of half the piece width.",
+  "legacy_islands.config.shore_slope": "Shore slope (blocks)",
+  "legacy_islands.config.shore_slope.tooltip": "Width of the underwater slope from the beach down to the sea floor. Small values give steep island edges. Wide slopes leave less room for islets.",
+
+  "legacy_islands.config.one_piece_weight": "One piece",
+  "legacy_islands.config.one_piece_weight.tooltip": "How often islands are a single piece, compared with the other sizes.",
+  "legacy_islands.config.two_piece_weight": "Two pieces",
+  "legacy_islands.config.two_piece_weight.tooltip": "How often islands are two pieces, compared with the other sizes.",
+  "legacy_islands.config.larger_weight": "Each larger size",
+  "legacy_islands.config.larger_weight.tooltip": "How often islands are three pieces, four pieces and so on, up to the largest island. Applies to each of those sizes.",
+
+  "legacy_islands.config.islet_percent": "Islet chance (%)",
+  "legacy_islands.config.islet_percent.tooltip": "Chance for each open stretch of sea between the islands to hold a small islet. 0 turns islets off.",
+  "legacy_islands.config.islet_min_chunks": "Smallest islet (chunks)",
+  "legacy_islands.config.islet_min_chunks.tooltip": "Smallest width of an islet side, in chunks.",
+  "legacy_islands.config.islet_max_chunks": "Largest islet (chunks)",
+  "legacy_islands.config.islet_max_chunks.tooltip": "Largest width of an islet side, in chunks. Islets always keep open water around them, so they stay smaller than a piece.",
+  "legacy_islands.config.islet_height": "Islet height (%)",
+  "legacy_islands.config.islet_height.tooltip": "How tall islet terrain can get, compared with normal inland terrain.",
+
   "legacy_islands.config.land_percent": "Land amount (%)",
-  "legacy_islands.config.land_percent.tooltip": "Share of the ocean grid covered by island pieces. Islands never touch each other, so very high values cannot be reached."
+  "legacy_islands.config.land_percent.tooltip": "Share of the ocean grid covered by island pieces. Islands never touch each other, so very high values cannot be reached.",
+  "legacy_islands.config.mushroom_fields": "Mushroom fields",
+  "legacy_islands.config.mushroom_fields.tooltip": "Lets vanilla mushroom fields appear far out in the open sea."
 }

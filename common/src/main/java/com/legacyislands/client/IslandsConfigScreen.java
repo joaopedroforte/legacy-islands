@@ -4,10 +4,13 @@ import com.legacyislands.config.IslandSettings;
 import com.legacyislands.config.LegacyIslandsConfig;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.ObjIntConsumer;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ScrollableLayout;
 import net.minecraft.client.gui.components.StringWidget;
@@ -36,14 +39,39 @@ public class IslandsConfigScreen extends Screen {
 	private record IntOption(String key, ToIntFunction<IslandSettings> getter, ObjIntConsumer<IslandSettings> setter, int min, int max) {
 	}
 
-	private static final List<IntOption> ISLANDS = List.of(
-		new IntOption("island_size_chunks", s -> s.islandSizeChunks, (s, v) -> s.islandSizeChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS),
-		new IntOption("max_island_pieces", s -> s.maxIslandPieces, (s, v) -> s.maxIslandPieces = v, 1, IslandSettings.MAX_ISLAND_PIECES),
-		new IntOption("coast_roughness", s -> s.coastRoughness, (s, v) -> s.coastRoughness = v, 0, 20)
-	);
+	/** One on/off option. */
+	private record BoolOption(String key, Predicate<IslandSettings> getter, BiConsumer<IslandSettings, Boolean> setter) {
+	}
 
-	private static final List<IntOption> LAYOUT = List.of(
-		new IntOption("land_percent", s -> s.landPercent, (s, v) -> s.landPercent = v, 1, IslandSettings.MAX_LAND_PERCENT)
+	/** A titled group of options, shown in this order. */
+	private record Section(String key, List<IntOption> numbers, List<BoolOption> toggles) {
+	}
+
+	private static final List<Section> SECTIONS = List.of(
+		new Section("islands", List.of(
+			new IntOption("island_size_chunks", s -> s.islandSizeChunks, (s, v) -> s.islandSizeChunks = v, 1, IslandSettings.MAX_SIZE_CHUNKS),
+			new IntOption("max_island_pieces", s -> s.maxIslandPieces, (s, v) -> s.maxIslandPieces = v, 1, IslandSettings.MAX_ISLAND_PIECES),
+			new IntOption("spawn_island_pieces", s -> s.spawnIslandPieces, (s, v) -> s.spawnIslandPieces = v, 1, IslandSettings.MAX_ISLAND_PIECES),
+			new IntOption("island_height", s -> s.islandHeight, (s, v) -> s.islandHeight = v, 0, 100),
+			new IntOption("coast_roughness", s -> s.coastRoughness, (s, v) -> s.coastRoughness = v, 0, 20),
+			new IntOption("shore_slope", s -> s.shoreSlope, (s, v) -> s.shoreSlope = v, 2, 64)
+		), List.of()),
+		new Section("shapes", List.of(
+			new IntOption("one_piece_weight", s -> s.onePieceWeight, (s, v) -> s.onePieceWeight = v, 0, 100),
+			new IntOption("two_piece_weight", s -> s.twoPieceWeight, (s, v) -> s.twoPieceWeight = v, 0, 100),
+			new IntOption("larger_weight", s -> s.largerWeight, (s, v) -> s.largerWeight = v, 0, 100)
+		), List.of()),
+		new Section("islets", List.of(
+			new IntOption("islet_percent", s -> s.isletPercent, (s, v) -> s.isletPercent = v, 0, 100),
+			new IntOption("islet_min_chunks", s -> s.isletMinChunks, (s, v) -> s.isletMinChunks = v, 1, IslandSettings.MAX_ISLET_CHUNKS),
+			new IntOption("islet_max_chunks", s -> s.isletMaxChunks, (s, v) -> s.isletMaxChunks = v, 1, IslandSettings.MAX_ISLET_CHUNKS),
+			new IntOption("islet_height", s -> s.isletHeight, (s, v) -> s.isletHeight = v, 0, 100)
+		), List.of()),
+		new Section("layout", List.of(
+			new IntOption("land_percent", s -> s.landPercent, (s, v) -> s.landPercent = v, 1, IslandSettings.MAX_LAND_PERCENT)
+		), List.of(
+			new BoolOption("mushroom_fields", s -> s.mushroomFields, (s, v) -> s.mushroomFields = v)
+		))
 	);
 
 	private final Screen parent;
@@ -72,8 +100,9 @@ public class IslandsConfigScreen extends Screen {
 
 		GridLayout grid = content.addChild(new GridLayout());
 		GridLayout.RowHelper rows = grid.columnSpacing(8).rowSpacing(4).createRowHelper(2);
-		addSection(rows, "islands", ISLANDS);
-		addSection(rows, "layout", LAYOUT);
+		for (Section section : SECTIONS) {
+			addSection(rows, section);
+		}
 
 		this.scrollArea = this.layout.addToContents(new ScrollableLayout(this.minecraft, content, this.layout.getContentHeight()));
 
@@ -92,10 +121,10 @@ public class IslandsConfigScreen extends Screen {
 		this.repositionElements();
 	}
 
-	/** Adds a section title followed by one "label + number field" row per option. */
-	private void addSection(GridLayout.RowHelper rows, String section, List<IntOption> options) {
-		rows.addChild(new StringWidget(Component.translatable("legacy_islands.config.section." + section).withStyle(ChatFormatting.YELLOW), this.font), 2);
-		for (IntOption option : options) {
+	/** Adds a section title followed by one "label + field" row per option. */
+	private void addSection(GridLayout.RowHelper rows, Section section) {
+		rows.addChild(new StringWidget(Component.translatable("legacy_islands.config.section." + section.key()).withStyle(ChatFormatting.YELLOW), this.font), 2);
+		for (IntOption option : section.numbers()) {
 			Component label = Component.translatable("legacy_islands.config." + option.key());
 			rows.addChild(new StringWidget(LABEL_WIDTH, 20, label, this.font));
 
@@ -105,6 +134,15 @@ public class IslandsConfigScreen extends Screen {
 			field.setTooltip(Tooltip.create(Component.translatable("legacy_islands.config." + option.key() + ".tooltip")));
 			field.setResponder(text -> this.onFieldChanged(field, option, text));
 			rows.addChild(field);
+		}
+		for (BoolOption option : section.toggles()) {
+			Component label = Component.translatable("legacy_islands.config." + option.key());
+			rows.addChild(new StringWidget(LABEL_WIDTH, 20, label, this.font));
+			CycleButton<Boolean> button = CycleButton.onOffBuilder(option.getter().test(this.working))
+				.displayOnlyValue()
+				.create(0, 0, FIELD_WIDTH, 20, label, (b, value) -> option.setter().accept(this.working, value));
+			button.setTooltip(Tooltip.create(Component.translatable("legacy_islands.config." + option.key() + ".tooltip")));
+			rows.addChild(button);
 		}
 	}
 

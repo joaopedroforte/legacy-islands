@@ -11,35 +11,39 @@ import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.densityfunction.ScopedDensityBuffer;
 
 /**
- * Wraps one of the vanilla climate noises.
- *
- * <p>The wrapped noise is always sampled with the climate offset of the island that owns the
- * position, which gives every island its own independent biome layout. When {@code continents}
- * is true the result is additionally reshaped by {@link IslandLayout#continentalness} so that
- * land only exists on islands.
+ * Wraps one of the vanilla climate noises and samples it with a per-island offset.
  *
  * <p>Instances are created at runtime by {@link IslandRewriteRule} and are never saved to disk,
  * so this function has no codec.
  */
-public record IslandDensityFunction(DensityFunction input, IslandLayout layout, boolean continents) implements DensityFunction {
+public record IslandDensityFunction(DensityFunction input, IslandLayout layout, Mode mode) implements DensityFunction {
+	public enum Mode {
+		/** Continentalness: sampled with the island offset, then reshaped so land only exists on islands. */
+		CONTINENTS,
+		/** Erosion and ridges: always use the island offset, which keeps the sea floor continuous. */
+		TERRAIN,
+		/** Temperature and humidity: island offset on the island, a separate random offset in open sea. */
+		CLIMATE
+	}
+
 	@Override
 	public DensitySampler compileSampler(DensityFunction.CompileContext context) {
-		return new Sampler(input.compileSampler(context), layout, continents);
+		return new Sampler(input.compileSampler(context), layout, mode);
 	}
 
 	@Override
 	public DensityFunction rewriteChildren(DfRewriteRule rule) {
 		DensityFunction rewritten = rule.rewrite(input);
-		return rewritten == input ? this : new IslandDensityFunction(rewritten, layout, continents);
+		return rewritten == input ? this : new IslandDensityFunction(rewritten, layout, mode);
 	}
 
 	@Override
 	public Interval range() {
-		if (!continents) {
+		if (mode != Mode.CONTINENTS) {
 			return input.range();
 		}
-		// Ocean keeps the low end of the vanilla noise, land never goes above LAND_MAX.
-		return Interval.of(Math.min(input.range().min(), IslandLayout.OCEAN), IslandLayout.LAND_MAX);
+		// Mushroom fields keep the low end of the vanilla noise, land never goes above LAND_MAX.
+		return Interval.of(Math.min(input.range().min(), IslandLayout.SEA_MIN), IslandLayout.LAND_MAX);
 	}
 
 	@Override
@@ -53,12 +57,21 @@ public record IslandDensityFunction(DensityFunction input, IslandLayout layout, 
 		throw new UnsupportedOperationException("Legacy Islands density functions are created at runtime and are never encoded");
 	}
 
-	private record Sampler(DensitySampler input, IslandLayout layout, boolean continents) implements DensitySampler {
+	private record Sampler(DensitySampler input, IslandLayout layout, Mode mode) implements DensitySampler {
+		/** Offset to use at a position, packed as two ints in one long to avoid allocations. */
+		private long shiftAt(IslandLayout.Island owner, int x, int z) {
+			if (mode == Mode.CLIMATE && !layout.isIslandSide(owner, x, z)) {
+				return pack(owner.seaShiftX(), owner.seaShiftZ());
+			}
+			return pack(owner.shiftX(), owner.shiftZ());
+		}
+
 		@Override
 		public float sampleValue(SamplerContext context, int x, int y, int z) {
 			IslandLayout.Island owner = layout.ownerAt(x, z);
-			float shifted = input.sampleValue(context, x + owner.shiftX(), y, z + owner.shiftZ());
-			if (!continents) {
+			long shift = shiftAt(owner, x, z);
+			float shifted = input.sampleValue(context, x + shiftX(shift), y, z + shiftZ(shift));
+			if (mode != Mode.CONTINENTS) {
 				return shifted;
 			}
 			float global = input.sampleValue(context, x, y, z);
@@ -71,33 +84,36 @@ public record IslandDensityFunction(DensityFunction input, IslandLayout layout, 
 			int sizeY = volume.sizeY();
 			int sizeZ = volume.sizeZ();
 
-			// Find the owner of every column. Most volumes lie completely inside one island area.
+			// Find the owner and offset of every column. Most volumes share a single offset.
 			IslandLayout.Island[] owners = new IslandLayout.Island[sizeX * sizeZ];
-			boolean singleOwner = true;
+			long[] shifts = new long[sizeX * sizeZ];
+			boolean singleShift = true;
 			for (int z = 0; z < sizeZ; z++) {
 				for (int x = 0; x < sizeX; x++) {
-					IslandLayout.Island owner = layout.ownerAt(volume.blockX(x), volume.blockZ(z));
-					owners[x + z * sizeX] = owner;
-					singleOwner &= owner == owners[0];
+					int column = x + z * sizeX;
+					int blockX = volume.blockX(x);
+					int blockZ = volume.blockZ(z);
+					owners[column] = layout.ownerAt(blockX, blockZ);
+					shifts[column] = shiftAt(owners[column], blockX, blockZ);
+					singleShift &= shifts[column] == shifts[0];
 				}
 			}
 
-			if (singleOwner) {
-				// Fast path: sample the whole volume at once, moved by the owner's offset.
-				IslandLayout.Island owner = owners[0];
+			if (singleShift) {
+				// Fast path: sample the whole volume at once, moved by the shared offset.
 				DensityVolume shifted = new DensityVolume(
 					sizeX, sizeY, sizeZ,
-					volume.minBlockX() + owner.shiftX(), volume.minBlockY(), volume.minBlockZ() + owner.shiftZ(),
+					volume.minBlockX() + shiftX(shifts[0]), volume.minBlockY(), volume.minBlockZ() + shiftZ(shifts[0]),
 					volume.stepBlockX(), volume.stepBlockY(), volume.stepBlockZ()
 				);
 				input.sampleVolume(context, output, shifted);
 			} else {
-				// Volume crosses an ownership border (only happens in open water): sample point by point.
+				// The volume crosses a border between two offsets: sample point by point.
 				for (int z = 0; z < sizeZ; z++) {
 					for (int x = 0; x < sizeX; x++) {
-						IslandLayout.Island owner = owners[x + z * sizeX];
-						int blockX = volume.blockX(x) + owner.shiftX();
-						int blockZ = volume.blockZ(z) + owner.shiftZ();
+						long shift = shifts[x + z * sizeX];
+						int blockX = volume.blockX(x) + shiftX(shift);
+						int blockZ = volume.blockZ(z) + shiftZ(shift);
 						for (int y = 0; y < sizeY; y++) {
 							output.set(volume.indexUnchecked(x, y, z), input.sampleValue(context, blockX, volume.blockY(y), blockZ));
 						}
@@ -105,11 +121,11 @@ public record IslandDensityFunction(DensityFunction input, IslandLayout layout, 
 				}
 			}
 
-			if (!continents) {
+			if (mode != Mode.CONTINENTS) {
 				return;
 			}
 
-			// Continentalness also needs the unshifted noise for the open ocean.
+			// Continentalness also needs the unshifted noise for the open sea.
 			try (ScopedDensityBuffer global = context.acquireBuffer(volume)) {
 				input.sampleVolume(context, global, volume);
 				for (int z = 0; z < sizeZ; z++) {
@@ -124,6 +140,18 @@ public record IslandDensityFunction(DensityFunction input, IslandLayout layout, 
 					}
 				}
 			}
+		}
+
+		private static long pack(int x, int z) {
+			return ((long) x << 32) | (z & 0xFFFFFFFFL);
+		}
+
+		private static int shiftX(long packed) {
+			return (int) (packed >> 32);
+		}
+
+		private static int shiftZ(long packed) {
+			return (int) packed;
 		}
 	}
 }

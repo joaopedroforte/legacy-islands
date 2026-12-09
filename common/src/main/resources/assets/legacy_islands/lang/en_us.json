@@ -35,8 +35,8 @@
   "legacy_islands.config.min_distance.tooltip": "Minimum open water between two islands, in blocks.",
   "legacy_islands.config.max_distance": "Maximum distance",
   "legacy_islands.config.max_distance.tooltip": "Maximum open water between an island and its nearest neighbour, in blocks.",
-  "legacy_islands.config.coast_roughness": "Coast roughness",
-  "legacy_islands.config.coast_roughness.tooltip": "How irregular coastlines are, as a percentage of the island radius.",
+  "legacy_islands.config.coast_roughness": "Edge roughness",
+  "legacy_islands.config.coast_roughness.tooltip": "How much the square edges of each island wobble, as a percentage of its half width.",
 
   "legacy_islands.config.spawn_island": "Spawn island",
   "legacy_islands.config.spawn_island.tooltip": "Type of island the player starts on.",

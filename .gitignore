@@ -17,6 +17,9 @@ runs/
 bin/
 out/
 
+# Local tool folders
+.claude/
+
 # OS files
 .DS_Store
 Thumbs.db

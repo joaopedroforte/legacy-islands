@@ -1,11 +1,11 @@
 # Legacy Islands
 
-Legacy Islands replaces the overworld terrain with an endless ocean scattered with islands. Each island is its own little world, cut off from the rest by open water.
+Legacy Islands replaces the overworld terrain with an endless ocean scattered with islands. Inspired by the limited worlds of the old console editions, each island is its own little world: a square piece of land whose edges drop into the sea, cut off from the rest by open water.
 
 ## Features
 
-- **An ocean world.** The overworld becomes a sea of separate islands, from tiny islets to large landmasses, with stretches of open water between them.
-- **Every island is unique.** Biomes are rolled independently for each island, so neighbouring islands can look and feel completely different.
+- **An ocean world.** The overworld becomes a sea of separate square islands, from tiny islets to large landmasses. Islands never touch each other; there is always open water between them.
+- **Every island is unique.** Biomes are rolled independently for each island, so neighbouring islands can look and feel completely different. The seas around them vary too.
 - **A fair start.** Players always begin on a generously sized island.
 - **Vanilla content intact.** All vanilla biomes and structures keep generating. The Nether and the End are not changed.
 - **Mod friendly.** Biomes and structures added by other mods or datapacks keep working.

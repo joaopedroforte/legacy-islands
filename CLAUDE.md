@@ -8,7 +8,8 @@ vanilla sea. Small islets are scattered in the open sea cells between the main i
 overworld of the "Legacy Islands" world type is affected; the Nether, the End and every other world
 type are untouched.
 
-Current version: 1.4.0 for Minecraft 26.3, on Fabric and NeoForge.
+Current version: 1.4.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.4.0).
+Repository: `github.com/joaopedroforte/legacy-islands`, default branch `main`.
 
 ## Project rules
 
@@ -226,8 +227,12 @@ Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
 - Per-world copy: `<world>/legacy_islands.json`. A new world copies the global config into its folder;
   an existing world always reads its own copy (`read(file, false)`, never reset), so changing the
   global config never alters existing worlds. Unknown fields are ignored and missing ones take
-  defaults, so a world created by an older version generates its new chunks with the current
-  layout and default values (seams against old chunks are expected).
+  defaults. Consequences for worlds made by older versions:
+  - 1.3.0 worlds: with default values the main islands generate exactly as before (same shape
+    generator, slope and heights); only islets are new, so they appear in newly generated chunks
+    only and can be cut off where they meet already generated sea.
+  - 1.2.0 and older worlds: their saved options no longer exist, so new chunks follow the current
+    layout with default values and visible seams against old chunks are expected.
 - `sanitize()` clamps every value, so a hand-edited file cannot break generation.
 
 `IslandsConfigScreen` edits a working copy. Options are declared in the `SECTIONS` list (Islands,
@@ -269,5 +274,37 @@ contact), and compare the largest climate step in open sea with vanilla to detec
 real terrain surface, never scan the final density point by point: sample it with
 `sampleVolume` in tiles on the vanilla cell grid (4 x 8 x 4 blocks), interpolate the zero crossing
 between the 8 block levels and run tiles in parallel (1.44 million columns take about 26 seconds
-on 16 cores, within a few blocks of an exact scan). Keep such programs out of the repository. In-game testing needs a dev
-client or server run (accepting the EULA is the owner's decision).
+on 16 cores, within a few blocks of an exact scan). For changes to the islets, also measure the
+narrowest water between separate landmasses (label a land mask, grow all components at once)
+and test whether a step where the nearest island changes halves when the distance halves (a smooth
+gradient) or stays (a real seam). Test extreme setting combinations by building `IslandLayout`
+directly and querying a wide area. Keep such programs out of the repository. In-game testing needs
+a dev client or server run (accepting the EULA is the owner's decision); nothing has been tested in
+game yet, including the settings screen.
+
+## Current behaviour (default settings, measured offline)
+
+- Main islands: about 12.5 percent of grid cells are land; island sizes in pieces roughly
+  1: 50 percent, 2: 33 percent, 3 to 5: 17 percent; about 87 percent of islands have a neighbour one
+  cell away, the rest two or three; islands never touch, not even diagonally.
+- Islets: in a 4,800 x 4,800 block area around the origin (seed 42) there are 71 main islands and
+  225 islets of 1 to 5 chunks per side; the narrowest water between any two separate landmasses is
+  30 blocks. Islets are almost entirely dry land, at most with a small pond.
+- Real terrain surface: about 13 percent of the area is above sea level, average land height Y 80
+  (vanilla Y 76); steepest steps are in the same range as vanilla. Main islands keep vanilla lakes,
+  rivers and low wet areas inside them.
+- Spawn: on the central island near the origin.
+- Seams: open sea climate steps match vanilla; where the nearest island changes, temperature and
+  erosion steps are smooth gradients. Volume and point sampling of every wrapped noise agree exactly.
+- Ocean biomes: all vanilla ocean types appear in the shared sea climate, wherever the vanilla
+  climate puts them.
+
+## Releasing
+
+When the owner asks for a release: merge the PR on GitHub, fast-forward the local branch to
+`origin/main`, run `./gradlew clean build`, then create the release with
+`gh release create v<version> <fabric jar> <neoforge jar> --title "Legacy Islands <version> for Minecraft 26.3" --notes-file <notes> --target main`
+(a short commit hash is rejected as target; use `main` right after the merge). Release notes are in
+English, without emojis or attribution, list the changes and both jars, and say what happens to
+worlds created with the previous version. Check afterwards that the tag points at the merge commit
+and that both jars are attached.

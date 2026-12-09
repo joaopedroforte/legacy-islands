@@ -1,12 +1,13 @@
 # Legacy Islands
 
-Minecraft Java mod that replaces overworld generation with a grid of separate, same-sized square
-islands surrounded by open sea, inspired by the limited worlds of the old console (Xbox 360
+Minecraft Java mod that replaces overworld generation with randomly scattered islands built from
+square pieces on an ocean grid, inspired by the limited worlds of the old console (Xbox 360
 Legacy) editions. Each island samples a different part of the vanilla biome layout, so every
-island behaves like a small world of its own. Only the overworld of the "Legacy Islands" world
-type is affected; the Nether, the End and every other world type are untouched.
+island behaves like a small world of its own, while the ocean between them is one continuous
+vanilla sea. Only the overworld of the "Legacy Islands" world type is affected; the Nether, the
+End and every other world type are untouched.
 
-Current version: 1.2.0 for Minecraft 26.3, on Fabric and NeoForge.
+Current version: 1.3.0 for Minecraft 26.3, on Fabric and NeoForge.
 
 ## Project rules
 
@@ -43,7 +44,7 @@ common/src/main/java/com/legacyislands/            shared code, compiled into bo
   LegacyIslands.java                               ids, logger, registry keys
   config/IslandSettings.java                       all options, JSON read/write, validation
   config/LegacyIslandsConfig.java                  global config file holder
-  worldgen/IslandLayout.java                       island positions, shapes and continentalness
+  worldgen/IslandLayout.java                       piece grid, regions, coast distance, value mixing
   worldgen/IslandDensityFunction.java              wraps a vanilla noise with per-island offsets
   worldgen/IslandRewriteRule.java                  finds the noises to wrap in a density function tree
   worldgen/IslandCompilerHook.java                 interface added to DensityFunctionCompiler
@@ -102,57 +103,80 @@ identity memo so shared subtrees are rewritten once). It inlines references, lea
 
 | Noise                        | Mode       | Behaviour |
 |------------------------------|------------|-----------|
-| `continentalness`            | CONTINENTS | sampled with the island offset, then reshaped by `IslandLayout.continentalness` |
-| `temperature`, `vegetation`  | CLIMATE    | island offset on the island side, separate random sea offset in open water |
-| `erosion`, `ridge`           | TERRAIN    | always the island offset |
+| `continentalness`            | CONTINENTS | island offset on land, unshifted in the water, reshaped by `IslandLayout.continentalness` |
+| `temperature`, `vegetation`  | CLIMATE    | island offset on land, unshifted in the water, clean switch at the coast (`IslandLayout.climate`) |
+| `erosion`, `ridge`           | TERRAIN    | island offset on land, fading into the unshifted value under the water (`IslandLayout.terrain`) |
 
 Everything else (caves, ores, aquifer noises, additions by other mods) is left unchanged.
 
 ### IslandDensityFunction
 
-A record `(input, layout, mode)`. Its sampler finds the owning island of each column and offsets the
-X/Z coordinates by that island's climate shift (packed as two ints in a long). For volume sampling,
-if every column shares one shift it samples the whole volume at once with a shifted
-`DensityVolume`; otherwise it falls back to per-point sampling. In CONTINENTS mode it also samples
-the unshifted noise into a scoped buffer and combines both via `IslandLayout.continentalness`.
-`range()` for CONTINENTS is `[min(input min, SEA_MIN), LAND_MAX]`. It has no codec (created at
-runtime only; `codec()` throws).
+A record `(input, layout, mode)`. For each column its sampler asks `IslandLayout.spotAt(x, z)` for
+a `Spot(owner, edge)`. It samples the input moved by the owner's climate offset where
+`usesIsland` is true, the unshifted input where `usesSea` is true (`edge < 0`), and combines the
+two with the mode's function. Volume sampling looks at all columns first: a volume entirely on one
+island samples once with a shifted `DensityVolume`, a volume entirely at sea samples the plain
+input, and mixed (coastal) volumes sample both (shifted per point when several islands are
+involved) into a scoped buffer and combine per point. Point and volume sampling give identical
+results. `range()` for CONTINENTS is `[min(input min, SEA_MIN), LAND_MAX]`, otherwise the input
+range. It has no codec (created at runtime only; `codec()` throws).
 
 ### IslandLayout
 
-All islands are axis-aligned squares of the same size, one per cell of an endless grid. Positions
-are pure functions of the seed and cell coordinates, so nothing is stored and any query is O(1).
+The ocean is an endless grid of square cells, `cellSize = islandSizeChunks * 16` blocks (160 by
+default). Cell 0 is centred on the world origin (`cellOf(b) = floorDiv(b + cellSize / 2, cellSize)`).
+A cell is sea or a land piece; pieces that share a side belong to one island. Pieces of different
+islands never touch, not even diagonally, so there is always at least one cell of water between
+islands. The default distribution was calibrated on a reference grid drawn by the owner: about 13
+percent land, roughly half the islands one piece, a third two pieces, the rest 3 to 5 piece shapes
+(L, T, plus, squares), and almost every island has a neighbour one cell away (sometimes two).
 
-- `halfSize = islandSizeChunks * 8` blocks; `roughness = coastRoughness / 100`.
-- `footprint = halfSize * (1 + roughness)` is the largest half width once the edge wobble is applied;
-  the smallest is `halfSize * (1 - roughness)`.
-- Each island centre is its cell centre (`cell * spacing`) plus a random nudge in `[-jitter, jitter]`
-  per axis (SplitMix64 hash of seed, cell and a salt). The island in cell (0, 0) is never nudged, so
-  it sits at the world origin and the vanilla spawn search lands on it.
-- `jitter` and `spacing` are solved so the water between two neighbours always lies within
-  `[minDistance, maxDistance]` even in the worst case:
-  `jitter = max(0, (max - min - 2 * wobble) / 4)` with `wobble = footprint - smallest half width`,
-  and `spacing = min + 2 * footprint + 2 * jitter`. As a consequence the real gaps cluster in the
-  lower part of the range (defaults measured 156 to 216 blocks for a 150 to 300 setting).
-- `ownerAt(x, z)` checks the 3x3 cells around the nearest cell and returns the island with the
-  smallest Chebyshev distance (`max(|dx|, |dz|)`). The last island is cached in a volatile field
-  because neighbouring queries almost always hit the same one.
-- `edgeDistance` = coast half size at that point minus the Chebyshev distance from the centre
-  (positive inside). The coast half size is
-  `halfSize * (1 + roughness * (0.55 * broad + 0.3 * bays + 0.15 * detail))`, three simplex noise
-  octaves (local scales 1.5 and 5.0, plus a fixed 24-block detail) with per-island noise offsets.
-- Each island has two climate shifts in `[-1,000,000, 1,000,000]`: one for the island, one for the
-  sea around it. `isIslandSide` is true within `ramp` blocks outside the coast.
-- `continentalness(x, z, owner, shifted, global)`:
-  - Open sea: `global` remapped from `[-1.05, 0.6]` to `[SEA_MIN -1.0, SEA_MAX -0.3]`, so the sea floor
-    stays continuous but land can never rise between islands.
-  - Inside an island: `shifted` remapped from `[-0.8, 0.8]` to `[LAND_MIN -0.1, LAND_MAX 0.8]`,
-    blended up from `SHORE -0.12` (vanilla beach level) over `inland` blocks.
-  - Just outside: a steep slope from `SHORE` down to the sea value over `ramp` blocks.
-  - Vanilla mushroom fields (global below -1.05) are allowed in open sea but fade in only between
-    `border` and `2 * border` from any coast (`border = minDistance / 2`), so they never connect to
-    an island.
-- `ramp = clamp(halfSize * 0.08, 12, max(4, border))`, `inland = clamp(halfSize * 0.05, 6, 64)`.
+Regions:
+
+- Cells are grouped in regions of 16 x 16 cells; region 0 is centred on cell 0
+  (`regionOf(c) = floorDiv(c + 8, 16)`).
+- `scatterIslands(rx, rz)` fills one region on its own, with a `XoroshiroRandomSource` seeded by a
+  hash of the world seed and region position. It tries up to `3 * 256` random start cells until the
+  land count reaches `cells * landPercent / 100 * (0.8 .. 1.2)` (per-region variation). Each try
+  picks a size (weights: 1 piece 8, 2 pieces 6, each larger size up to `maxIslandPieces` 1) and
+  grows a shape from the start cell by adding random side neighbours. Only "free" cells are used
+  (the cell and its 8 neighbours are sea), which enforces the one-cell gap inside the region.
+- The spawn region (0, 0) first grows an island of `maxIslandPieces` pieces from cell 0, so the
+  vanilla spawn search near the origin always lands on it.
+- `buildRegion` scatters the region and its 8 neighbours, then removes every island of the region
+  that touches (8-neighbourhood) land of a neighbouring region that outranks it. Rank is a seed
+  hash per region; the spawn region has `Long.MAX_VALUE` so its islands are never removed. Each kept
+  island gets an `Island(shiftX, shiftZ)` climate offset in `[-1,000,000, 1,000,000]`.
+- Built regions are kept in a `ConcurrentHashMap` (emptied when it reaches 1024 entries) plus a
+  volatile last-region shortcut. Everything is a pure function of the seed, so any region can be
+  rebuilt at any time and from any thread.
+
+Coast distance (`spotAt`):
+
+- On a land cell: `edge` = Chebyshev distance to the nearest of the 8 neighbouring sea cells
+  (capped at `cellSize`), owner = that cell's island.
+- On a sea cell: owner = island with the nearest piece among the 8 neighbours, `edge` = minus that
+  distance; with no land neighbour the owner is null and `edge = -cellSize`.
+- A coast wobble is added: `wobble * (0.55 * broad + 0.3 * bays + 0.15 * detail)` from one simplex
+  noise in world coordinates (scales `1.5 / halfCell`, `5 / halfCell`, `1 / 24`),
+  `wobble = halfCell * coastRoughness / 100`. It is continuous across cells and islands.
+
+Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
+
+- `ramp = min(max(halfCell * 0.08, 12), reach)`, `inland = min(max(halfCell * 0.05, 6), min(64, halfCell))`,
+  `terrainBlend = min(64, reach)`, `border = halfCell`. Every coastal effect ends before the middle
+  of a one-cell gap, so the owner can change there without a seam.
+- `continentalness(spot, island, global)`: land (`edge >= 0`) uses `island` remapped from
+  `[-0.8, 0.8]` to `[LAND_MIN -0.1, LAND_MAX 0.8]`, rising from `SHORE -0.12` over `inland` blocks.
+  Water uses `global` remapped from `[-1.05, 0.6]` to `[SEA_MIN -1.0, SEA_MAX -0.3]` (no land can
+  rise between islands), with a steep slope from `SHORE` over `ramp` blocks. Vanilla mushroom
+  fields (global below -1.05) fade in only between `border` and `2 * border` from any coast.
+- `climate`: island value on land, unshifted value in the water. All oceans therefore share one
+  continuous vanilla climate field, so ocean biomes and water colours have no borders between
+  islands (verified: the largest temperature step in open sea and where the owner changes is at
+  vanilla level).
+- `terrain`: island value on land, blended into the unshifted value over `terrainBlend` blocks
+  under the water, which keeps the shore free of cliffs.
 
 ## Settings
 
@@ -160,23 +184,23 @@ are pure functions of the seed and cell coordinates, so nothing is stored and an
 
 | Field              | Default | Range           | Meaning |
 |--------------------|---------|-----------------|---------|
-| `configVersion`    | 3       | -               | format version; older global configs are reset to defaults once |
-| `islandSizeChunks` | 10      | 1 to 1024       | width of every island in chunks |
-| `minDistance`      | 150     | 16 to 16384     | minimum open water between neighbours, in blocks |
-| `maxDistance`      | 300     | min to 16384    | maximum open water between neighbours, in blocks |
-| `coastRoughness`   | 4       | 0 to 20         | edge wobble as a percentage of half the island width |
+| `configVersion`    | 4       | -               | format version; older global configs are reset to defaults once |
+| `islandSizeChunks` | 10      | 1 to 1024       | width of one square piece (grid cell) in chunks |
+| `maxIslandPieces`  | 5       | 1 to 16         | largest island in pieces; also the spawn island size |
+| `landPercent`      | 13      | 1 to 30         | share of grid cells that are land (high values cannot be reached because islands never touch) |
+| `coastRoughness`   | 4       | 0 to 20         | coast wobble as a percentage of half the piece width |
 
 - Global config: `config/legacy_islands.json`, loaded by each loader's entry point through
   `LegacyIslandsConfig.init(configDir)` and written back so new options appear. `get()` returns a copy.
 - Per-world copy: `<world>/legacy_islands.json`. A new world copies the global config into its folder;
   an existing world always reads its own copy (`read(file, false)`, never reset), so changing the
   global config never alters existing worlds. Unknown fields are ignored and missing ones take
-  defaults, which means worlds created before 1.2.0 (old field names) generate new chunks with the
-  1.2.0 defaults.
+  defaults, so a world created by an older version generates its new chunks with the current
+  layout and default values (seams against old chunks are expected).
 - `sanitize()` clamps every value, so a hand-edited file cannot break generation.
 
 `IslandsConfigScreen` edits a working copy with label + number field rows in two sections
-(Islands: size, edge roughness; Distance: min, max), with Done (validates and saves), Reset
+(Islands: piece size, largest island, edge roughness; World: land amount), with Done (validates and saves), Reset
 Defaults and Cancel. Invalid fields are shown in red and disable Done. It is opened from:
 
 - the "Customize" button when the Legacy Islands world type is selected
@@ -206,6 +230,11 @@ There is no test suite. Changes to generation have been verified offline with sm
 Java programs run against the Minecraft jar and the built classes: create vanilla registries with
 `VanillaRegistries.createWorldLookup()`, build a `RandomState` for the overworld settings, run the
 router functions through `IslandRewriteRule`, then check that volume and point sampling agree,
-find the spawn with `NoiseSpawnFinder`, render continentalness/biome/height images, and measure
-island widths and gaps. Keep such programs out of the repository. In-game testing needs a dev
+find the spawn with `NoiseSpawnFinder`, render maps with real water colours, read the piece grid
+back from continentalness at cell centres (land share, island sizes, nearest gaps, no diagonal
+contact), and compare the largest climate step in open sea with vanilla to detect seams. For the
+real terrain surface, never scan the final density point by point: sample it with
+`sampleVolume` in tiles on the vanilla cell grid (4 x 8 x 4 blocks), interpolate the zero crossing
+between the 8 block levels and run tiles in parallel (1.44 million columns take about 26 seconds
+on 16 cores, within a few blocks of an exact scan). Keep such programs out of the repository. In-game testing needs a dev
 client or server run (accepting the EULA is the owner's decision).

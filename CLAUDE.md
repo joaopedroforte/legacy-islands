@@ -9,7 +9,7 @@ created world becomes islands, whatever world type is picked, as long as its ove
 noise based generator; the Nether, the End, superflat and debug worlds are untouched, and worlds
 that already had terrain before the mod was installed keep generating as before.
 
-Current version: 1.5.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.5.0).
+Current version: 1.6.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.5.0).
 Repository: `github.com/joaopedroforte/legacy-islands`, default branch `main`.
 
 ## Project rules
@@ -24,6 +24,13 @@ Repository: `github.com/joaopedroforte/legacy-islands`, default branch `main`.
 - Server-side only: clients joining a server do not need the mod. Client code (settings screen,
   world creation hook) must only load on the client.
 - Generation must stay fast and compatible with biome and structure mods and datapacks.
+- Must stay fully compatible with the owner's Sky Archipelago mod
+  (`github.com/joaopedroforte/sky-archipelago`), which adds floating islands above the ground. It
+  hooks the same `RandomState.create` call (both `@WrapOperation`s chain), applies its own rule at
+  `DensityFunctionCompiler.getSampler` before ours, and wraps its islands in `IslandWorldFunction`,
+  which hides them from rewrite rules that are not Minecraft's. It references no class of this mod.
+  Keep the hook points, keep `IslandRewriteRule` a rule that only descends through
+  `rewriteChildren`, and verify changes with the combined harness (see Verifying changes).
 - Work on a branch, open a PR to `main`; the owner decides when to merge and release.
 
 ## Toolchain
@@ -181,14 +188,43 @@ Regions:
   volatile last-region shortcut. Everything is a pure function of the seed, so any region can be
   rebuilt at any time and from any thread.
 
-Coast distance (`spotAt`):
+Natural coasts (`coastShape` percent, `s = coastShape / 100`; all of it is off at 0, which gives
+exactly the square coasts of 1.5.0, checked offline with identical piece check output):
+
+- Warp: `spotAt` reads the whole grid at `(x, z) + warp * simplex(pos / cellSize)` per axis,
+  `warp = halfCell * 0.25 * s`. One low frequency octave only: it bends the straight sides and moves
+  neighbouring coasts together, so islet margins stay valid. A shorter octave was tried and
+  squeezed the water between coasts to a few blocks (the simplex gradient reaches about 7 per unit).
+- Rounded corners: convex corners of a piece (both side neighbours water) get radius
+  `cornerRadius = halfCell * 0.8 * s`; islets get `min(cornerRadius, 0.45 * shorter side)` on all
+  corners. `signedDistance` gives the true distance to the arc in the corner quadrant and the old
+  Chebyshev distance elsewhere; `cornerDistance` adds only the arc on the land side.
+- `coastShift` (main islands only, never islets): noise `0.7 * lobes + 0.3 * coves + 0.15`
+  (scales `0.6` and `0.22` cell). Positive grows a headland up to `headland = halfCell * 0.5 * s`,
+  faded in the water by `1 + edge / middle` (`middle` = raw halfway to the next coast, without the
+  wobble), so it is gone exactly where the owner can change. Negative cuts a bay up to
+  `bayDepth = halfCell * 0.4 * s`, faded by `1 + edge / bayDepth` (bays only push the coast further
+  away, so they may fade sooner). Both keep the distance monotonic. The bias makes islands slightly
+  larger than before (real surface land share 12.2 percent instead of 12.0).
+- Because bays and corners can make the edge of a land cell water, the land branch (and the islet
+  branch when the wobble makes it water) computes `blendWidth` from `nearestOther` (closest other
+  island or islet in the 3 x 3 cells) exactly like the water branch; using `terrainBlend` there gave
+  a real erosion seam of 0.89.
+- The underwater slope is `min(ramp, blendWidth)`, so it steepens where coasts come close and always
+  ends before the middle. Without natural coasts the margins already guarantee `blendWidth >= ramp`,
+  so nothing changes there.
+
+Coast distance (`spotAt`, at the warped position):
 
 - On a land cell: `edge` = Chebyshev distance to the nearest of the 8 neighbouring sea cells
-  (capped at `cellSize`), owner = that cell's island.
-- Inside the islet of the current sea cell: `edge` = distance to the islet border, owner = the islet.
+  (capped at `cellSize`), or the rounded corner arc if closer, plus `coastShift`; owner = that
+  cell's island.
+- Inside the islet of the current sea cell: `edge` = signed distance to the rounded islet border,
+  owner = the islet.
 - Otherwise (water): the closest and second closest different islands among the pieces and islets
-  of the 3 x 3 cells are found. Owner = closest, `edge` = minus its distance; with nothing nearby the
-  owner is null and `edge = -cellSize`. `Spot.blendWidth = min(terrainBlend, (d1 + min(d2, cellSize)) / 2 - wobble)`,
+  of the 3 x 3 cells are found. Owner = closest, `edge` = minus its distance (plus `coastShift` for
+  main islands); with nothing nearby the owner is null and `edge = -cellSize`.
+  `Spot.blendWidth = min(terrainBlend, (d1 + min(d2, cellSize)) / 2 - wobble)`,
   so the underwater terrain blend always ends halfway to the next coast and the owner can change
   there without a seam (checked: the erosion step where the owner changes scales with distance).
 - A coast wobble is added: `wobble * (0.55 * broad + 0.3 * bays + 0.15 * detail)` from one simplex
@@ -205,7 +241,7 @@ Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
   Main islands: `[LAND_MIN -0.1, -0.1 + 0.9 * islandHeight%]`. Islets: `[ISLET_LAND_MIN 0.05,
   0.05 + 0.75 * isletHeight%]`; the higher floor keeps small islets above the sea.
   Water uses `global` remapped from `[-1.05, 0.6]` to `[SEA_MIN -1.0, SEA_MAX -0.3]` (no land can
-  rise between islands), with a steep slope from `SHORE` over `ramp` blocks. Vanilla mushroom
+  rise between islands), with a steep slope from `SHORE` over `min(ramp, blendWidth)` blocks. Vanilla mushroom
   fields (global below -1.05, only when `mushroomFields` is on) fade in only between `border` and
   `2 * border` from any coast, islets included.
 - `climate`: island value on land, unshifted value in the water. All oceans therefore share one
@@ -230,6 +266,7 @@ Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
 | `spawnIslandPieces` | 5       | 1 to 16      | size of the spawn island in pieces |
 | `islandHeight`      | 100     | 0 to 100     | how tall island terrain can get, percent of full inland range |
 | `coastRoughness`    | 4       | 0 to 20      | coast wobble as a percentage of half the piece width |
+| `coastShape`        | 60      | 0 to 100     | natural coasts: warp, rounded corners, headlands and bays (0 = square, as in 1.5.0) |
 | `shoreSlope`        | 12      | 2 to 64      | underwater slope width in blocks (wider leaves less room for islets) |
 | `onePieceWeight`    | 8       | 0 to 100     | relative chance of one-piece islands |
 | `twoPieceWeight`    | 6       | 0 to 100     | relative chance of two-piece islands |
@@ -246,7 +283,9 @@ Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
 - Per-world copy: `<world>/legacy_islands.json`. A new world copies the global config into its folder;
   an existing world always reads its own copy (`read(file, false)`, never reset), so changing the
   global config never alters existing worlds. Unknown fields are ignored and missing ones take
-  defaults. Consequences for worlds made by older versions:
+  defaults, except `coastShape`: a world file without it (made before 1.6.0) reads 0, so older
+  worlds keep their square coasts and new chunks match; the global config takes the default.
+  Consequences for worlds made by older versions:
   - 1.4.0 worlds of the Legacy Islands world type: unchanged (recognised by their noise settings).
     Default-type worlds that were created while 1.4.0 was installed have chunks but no settings
     file, so they stay vanilla.
@@ -300,7 +339,12 @@ between the 8 block levels and run tiles in parallel (1.44 million columns take 
 on 8 cores, within a few blocks of an exact scan). For changes to the islets, also measure the
 narrowest water between separate landmasses (label a land mask, grow all components at once)
 and test whether a step where the nearest island changes halves when the distance halves (a smooth
-gradient) or stays (a real seam). For compatibility, build a router whose
+gradient) or stays (a real seam). For coast shape changes, also check that setting the option to 0 gives the piece check output of
+the previous release, that the narrowest water between different islands (not fragments of the
+same island) stays reasonable, and that the largest 1-block erosion step in coastal water is a
+smooth gradient (print the values around it). For Sky Archipelago, rebuild its classes and
+reproduce its install in a harness inside its package: its rule runs first (at `getSampler`), then
+the Legacy Islands rule; the ground must equal Legacy Islands alone. For compatibility, build a router whose
 continents slot uses another noise and check that it is wrapped, and that a slot mixing two
 noises is not. Test extreme setting combinations by building `IslandLayout`
 directly and querying a wide area. Never let a check take the whole machine: run the JVM with `nice -n 10` and
@@ -312,13 +356,15 @@ game yet, including the settings screen.
 
 ## Current behaviour (default settings, measured offline)
 
-- Main islands: about 12.5 percent of grid cells are land; island sizes in pieces roughly
+- Main islands: irregular outlines (bent sides, rounded corners, headlands, coves and a few small
+  rocks just off the coast); about 12.5 percent of grid cells are land; island sizes in pieces roughly
   1: 50 percent, 2: 33 percent, 3 to 5: 17 percent; about 87 percent of islands have a neighbour one
   cell away, the rest two or three; islands never touch, not even diagonally.
 - Islets: in a 4,800 x 4,800 block area around the origin (seed 42) there are 71 main islands and
-  225 islets of 1 to 5 chunks per side; the narrowest water between any two separate landmasses is
-  30 blocks. Islets are almost entirely dry land, at most with a small pond.
-- Real terrain surface: about 13 percent of the area is above sea level, average land height Y 80
+  about 225 rounded islets of 1 to 5 chunks per side (the land mask counts a few more because rocks
+  that break off a coast look like islets); the narrowest water between two different islands is
+  18 blocks (30 with square coasts). Islets are almost entirely dry land, at most with a small pond.
+- Real terrain surface: about 12 to 13 percent of the area is above sea level, average land height Y 80
   (vanilla Y 76); steepest steps are in the same range as vanilla. Main islands keep vanilla lakes,
   rivers and low wet areas inside them.
 - Spawn: on the central island near the origin.

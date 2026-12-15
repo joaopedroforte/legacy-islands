@@ -57,6 +57,12 @@ public final class IslandSettings {
 	/** How much the coast wobbles, as a percentage of half the piece width. */
 	public int coastRoughness = 4;
 
+	/**
+	 * How natural the coast outline is, in percent: rounded corners and gentle bends instead of
+	 * straight square edges. Worlds created before this option existed keep 0 (square coasts).
+	 */
+	public int coastShape = 60;
+
 	/** Width of the underwater slope from the beach down to the sea floor, in blocks. */
 	public int shoreSlope = 12;
 
@@ -101,6 +107,7 @@ public final class IslandSettings {
 		spawnIslandPieces = clamp(spawnIslandPieces, 1, MAX_ISLAND_PIECES);
 		islandHeight = clamp(islandHeight, 0, 100);
 		coastRoughness = clamp(coastRoughness, 0, 20);
+		coastShape = clamp(coastShape, 0, 100);
 		shoreSlope = clamp(shoreSlope, 2, 64);
 		onePieceWeight = clamp(onePieceWeight, 0, 100);
 		twoPieceWeight = clamp(twoPieceWeight, 0, 100);
@@ -132,6 +139,11 @@ public final class IslandSettings {
 				}
 				IslandSettings settings = GSON.fromJson(json, IslandSettings.class);
 				if (settings != null) {
+					// Worlds created before natural coasts existed keep their square coasts, so newly
+					// generated chunks match the terrain that is already there.
+					if (!resetOutdated && json instanceof JsonObject object && !object.has("coastShape")) {
+						settings.coastShape = 0;
+					}
 					return settings.sanitize();
 				}
 			} catch (IOException | JsonParseException | IllegalStateException e) {

@@ -18,6 +18,8 @@
   "legacy_islands.config.island_height.tooltip": "How tall island terrain can get. 100 allows the full height of normal inland terrain; lower values keep islands flatter.",
   "legacy_islands.config.coast_roughness": "Edge roughness",
   "legacy_islands.config.coast_roughness.tooltip": "How much the coast of each island wobbles, as a percentage of half the piece width.",
+  "legacy_islands.config.coast_shape": "Natural coasts",
+  "legacy_islands.config.coast_shape.tooltip": "How natural island outlines look, in percent: rounded corners and gentle bends instead of straight square edges. 0 keeps square islands.",
   "legacy_islands.config.shore_slope": "Shore slope (blocks)",
   "legacy_islands.config.shore_slope.tooltip": "Width of the underwater slope from the beach down to the sea floor. Small values give steep island edges. Wide slopes leave less room for islets.",
 

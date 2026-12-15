@@ -1,5 +1,4 @@
 {
-  "generator.legacy_islands.islands": "Legacy Islands",
   "legacy_islands.config.title": "Legacy Islands Settings",
   "legacy_islands.config.note": "Changes apply to newly created worlds only.",
   "legacy_islands.config.reset": "Reset Defaults",

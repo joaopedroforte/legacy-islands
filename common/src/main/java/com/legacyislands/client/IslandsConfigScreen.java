@@ -25,8 +25,8 @@ import net.minecraft.network.chat.Component;
 /**
  * Settings screen for every world generation parameter.
  *
- * <p>Opened from Mod Menu (Fabric), the mod list (NeoForge) or the "Customize" button of the
- * Legacy Islands world type. Values are saved to the global config file and are used by every
+ * <p>Opened from Mod Menu (Fabric), the mod list (NeoForge) or the "Customize" button on the
+ * world creation screen. Values are saved to the global config file and are used by every
  * world created afterwards. Existing worlds keep the values they were created with.
  */
 public class IslandsConfigScreen extends Screen {

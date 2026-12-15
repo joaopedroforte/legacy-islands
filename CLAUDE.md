@@ -1,15 +1,16 @@
 # Legacy Islands
 
-Minecraft Java mod that replaces overworld generation with randomly scattered islands built from
-square pieces on an ocean grid, inspired by the limited worlds of the old console (Xbox 360
-Legacy) editions. Each island samples a different part of the vanilla biome layout, so every
+Minecraft Java mod that replaces overworld generation with randomly scattered islands laid out on a
+grid of square cells in an endless ocean, inspired by the limited worlds of the old console (Xbox
+360 Legacy) editions. Islands have natural coastlines (bent sides, rounded corners, headlands and
+bays) rather than square edges. Each island samples a different part of the vanilla biome layout, so every
 island behaves like a small world of its own, while the ocean between them is one continuous
 vanilla sea. Small islets are scattered in the open sea cells between the main islands. Every newly
 created world becomes islands, whatever world type is picked, as long as its overworld uses the
 noise based generator; the Nether, the End, superflat and debug worlds are untouched, and worlds
 that already had terrain before the mod was installed keep generating as before.
 
-Current version: 1.6.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.5.0).
+Current version: 1.6.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.6.0).
 Repository: `github.com/joaopedroforte/legacy-islands`, default branch `main`.
 
 ## Project rules
@@ -286,6 +287,7 @@ Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
   defaults, except `coastShape`: a world file without it (made before 1.6.0) reads 0, so older
   worlds keep their square coasts and new chunks match; the global config takes the default.
   Consequences for worlds made by older versions:
+  - 1.5.0 worlds: generate exactly as before (square coasts, since their file has no `coastShape`).
   - 1.4.0 worlds of the Legacy Islands world type: unchanged (recognised by their noise settings).
     Default-type worlds that were created while 1.4.0 was installed have chunks but no settings
     file, so they stay vanilla.
@@ -316,8 +318,8 @@ Translations live in `assets/legacy_islands/lang/en_us.json` (keys `legacy_islan
   not load a mod's `data` and `assets`, so `PackRepositoryMixin` (`@ModifyArg` on the
   `ImmutableSet.copyOf` in the `PackRepository` constructor) appends `ModPackSource`, a required,
   always-enabled built-in pack built from the mod jar root (it picks the root containing `data` in
-  dev environments). That pack supplies the world preset, the noise settings, the preset tag and
-  the translations. Extra mixin config: `legacy_islands.fabric.mixins.json`. `fabric.mod.json` uses
+  dev environments). That pack supplies the noise settings kept for worlds of the former world
+  type and the translations. Extra mixin config: `legacy_islands.fabric.mixins.json`. `fabric.mod.json` uses
   `environment: "*"`.
 - NeoForge: `LegacyIslandsNeoForge` (`@Mod`) initialises the config from `FMLPaths.CONFIGDIR` and, on
   the client only, registers the config screen through a separate class so dedicated servers never
@@ -371,6 +373,9 @@ game yet, including the settings screen.
 - Worlds: every new noise based overworld becomes islands; existing worlds without the mod's
   settings file stay vanilla. Datapacks that swap a climate noise for a single one of their own
   are wrapped too (checked offline); nothing has been tried with real third-party packs in game.
+- Sky Archipelago: with both mods, rewrites applied in game order, the ground equals Legacy Islands
+  alone in every tested column; floating islands are lifted clear of that ground by Sky
+  Archipelago itself, exactly as with 1.5.0. Not tested in game.
 - Seams: open sea climate steps match vanilla; where the nearest island changes, temperature and
   erosion steps are smooth gradients. Volume and point sampling of every wrapped noise agree exactly.
 - Ocean biomes: all vanilla ocean types appear in the shared sea climate, wherever the vanilla

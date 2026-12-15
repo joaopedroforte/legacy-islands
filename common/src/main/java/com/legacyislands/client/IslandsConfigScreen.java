@@ -54,6 +54,7 @@ public class IslandsConfigScreen extends Screen {
 			new IntOption("spawn_island_pieces", s -> s.spawnIslandPieces, (s, v) -> s.spawnIslandPieces = v, 1, IslandSettings.MAX_ISLAND_PIECES),
 			new IntOption("island_height", s -> s.islandHeight, (s, v) -> s.islandHeight = v, 0, 100),
 			new IntOption("coast_roughness", s -> s.coastRoughness, (s, v) -> s.coastRoughness = v, 0, 20),
+			new IntOption("coast_shape", s -> s.coastShape, (s, v) -> s.coastShape = v, 0, 100),
 			new IntOption("shore_slope", s -> s.shoreSlope, (s, v) -> s.shoreSlope = v, 2, 64)
 		), List.of()),
 		new Section("shapes", List.of(

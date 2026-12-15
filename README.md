@@ -1,10 +1,11 @@
 # Legacy Islands
 
-Legacy Islands replaces the overworld terrain with an endless ocean scattered with islands. Inspired by the limited worlds of the old console editions, each island is its own little world: a square piece of land whose edges drop into the sea, cut off from the rest by open water.
+Legacy Islands replaces the overworld terrain with an endless ocean scattered with islands. Inspired by the limited worlds of the old console editions, each island is its own little world, cut off from the rest by open water.
 
 ## Features
 
-- **An ocean world.** The overworld becomes a sea of separate islands built from square pieces, scattered at random. Most islands are a single piece; others join a few pieces into longer or bent shapes. Islands never touch each other, and the next one is usually a short trip across open water.
+- **An ocean world.** The overworld becomes a sea of separate islands, scattered at random. Most islands are compact; others stretch into longer or bent shapes. Islands never touch each other, and the next one is usually a short trip across open water.
+- **Natural coastlines.** Islands have irregular outlines with rounded corners, headlands, coves and small rocks, instead of straight edges. How natural they look can be adjusted.
 - **Islets.** Small islets are scattered through the open sea between the main islands, so there is always something on the horizon.
 - **Every island is unique.** Biomes are rolled independently for each island, so neighbouring islands can look and feel completely different.
 - **One continuous sea.** The ocean between the islands flows naturally from one region to the next, with no visible borders between the waters of different islands.

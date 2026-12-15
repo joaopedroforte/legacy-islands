@@ -21,7 +21,12 @@ import net.minecraft.world.level.levelgen.synth.SimplexNoise;
  * that would touch an island of a neighbouring region are removed from the region that ranks lower,
  * so regions never need to agree on anything else and any region can be built on demand.
  *
- * <p>Open sea cells can also hold an islet: a small rectangular island placed inside the cell with
+ * <p>Coasts are made natural in three ways: convex corners are rounded, every position is moved by a
+ * smooth, low frequency warp before the grid is looked up (straight sides turn into gentle bends,
+ * bays and headlands), and a small wobble roughens the shoreline. The warp moves neighbouring
+ * coasts together, so the water between islands and islets is kept.
+ *
+ * <p>Open sea cells can also hold an islet: a small rounded island placed inside the cell with
  * a margin of water on every side, so islets never touch the main islands or each other.
  *
  * <p>Each island and islet samples the vanilla climate and terrain noises with its own random offset, so
@@ -81,6 +86,16 @@ public final class IslandLayout {
 	private final double terrainBlend;
 	/** Mushroom fields fade in between one and two times this distance from a coast. */
 	private final double border;
+	/** Radius of the rounded convex corners of island pieces, in blocks. */
+	private final double cornerRadius;
+	/** Largest distance a position is moved by the coast warp, in blocks. */
+	private final double warp;
+	/** True when natural coasts are enabled. */
+	private final boolean shapedCoasts;
+	/** Deepest bay cut into the coast of a main island, in blocks. */
+	private final double bayDepth;
+	/** Furthest a headland of a main island reaches out into the sea, in blocks. */
+	private final double headland;
 	private final SimplexNoise coastNoise;
 
 	private final Map<Long, Region> regions = new ConcurrentHashMap<>();
@@ -113,6 +128,13 @@ public final class IslandLayout {
 		this.inland = Math.min(Math.max(halfSize * 0.05, 6.0), Math.min(64.0, halfSize));
 		this.terrainBlend = Math.min(64.0, reach);
 		this.border = halfSize;
+		double shape = values.coastShape / 100.0;
+		this.shapedCoasts = shape > 0.0;
+		this.cornerRadius = halfSize * 0.8 * shape;
+		// Small enough that the warp never folds space or squeezes the water between coasts much.
+		this.warp = halfSize * 0.25 * shape;
+		this.bayDepth = Math.min(halfSize * 0.4 * shape, reach);
+		this.headland = Math.min(halfSize * 0.5 * shape, reach);
 		// Islets keep enough water around them for both slopes and wobbles to end before meeting.
 		this.isletMargin = (int) Math.ceil(2.0 * (ramp + wobble)) + 2;
 		this.coastNoise = new SimplexNoise(new XoroshiroRandomSource(seed ^ 0x4C65676163794973L));
@@ -149,11 +171,14 @@ public final class IslandLayout {
 	// ------------------------------------------------------------------------------------------
 
 	/** Finds the island closest to a position and the distance to its coast. */
-	public Spot spotAt(int x, int z) {
+	public Spot spotAt(int blockX, int blockZ) {
+		// The whole layout is read at a warped position, which bends the straight cell borders.
+		double x = blockX + warpOffset(blockX, blockZ, 0.0);
+		double z = blockZ + warpOffset(blockX, blockZ, 5000.0);
 		int cellX = cellOf(x);
 		int cellZ = cellOf(z);
 		Island here = islandAt(cellX, cellZ);
-		double wobbleHere = coastWobble(x, z);
+		double wobbleHere = coastWobble(blockX, blockZ);
 
 		if (here != null) {
 			// On a piece: the coast is the nearest neighbouring cell that is water. Cells further
@@ -162,18 +187,34 @@ public final class IslandLayout {
 			for (int dz = -1; dz <= 1; dz++) {
 				for (int dx = -1; dx <= 1; dx++) {
 					if ((dx != 0 || dz != 0) && islandAt(cellX + dx, cellZ + dz) == null) {
-						edge = Math.min(edge, distanceToCell(x, z, cellX + dx, cellZ + dz));
+						edge = Math.min(edge, -signedDistance(x, z, cellX + dx, cellZ + dz, 0.0, 0));
 					}
 				}
 			}
-			return new Spot(here, edge + wobbleHere, terrainBlend);
+			// Rounded corners cut a little water into the corner of the piece.
+			edge = Math.min(edge, cornerDistance(x, z, cellX, cellZ));
+			if (!shapedCoasts) {
+				return new Spot(here, edge + wobbleHere, terrainBlend);
+			}
+			// Bays and corners can turn the edge of a piece into water. There the blend must end
+			// halfway to the next coast, exactly as it does in the water cells next to it.
+			double middle = (Math.max(0.0, -edge) + nearestOther(x, z, cellX, cellZ, here)) / 2.0;
+			double shaped = edge + coastShift(blockX, blockZ, edge, middle) + wobbleHere;
+			return new Spot(here, shaped, shaped >= 0.0 ? terrainBlend : Math.min(terrainBlend, middle - wobbleHere));
 		}
 
 		// On the islet of this cell.
 		Islet own = isletAt(cellX, cellZ);
-		if (own != null && x >= own.minX && x <= own.maxX && z >= own.minZ && z <= own.maxZ) {
-			double inside = Math.min(Math.min(x - own.minX, own.maxX - x), Math.min(z - own.minZ, own.maxZ - z));
-			return new Spot(own.island, inside + wobbleHere, terrainBlend);
+		if (own != null) {
+			double inside = signedDistance(x, z, own);
+			if (inside >= 0.0) {
+				double shaped = inside + wobbleHere;
+				if (!shapedCoasts || shaped >= 0.0) {
+					return new Spot(own.island, shaped, terrainBlend);
+				}
+				double middle = (nearestOther(x, z, cellX, cellZ, own.island)) / 2.0;
+				return new Spot(own.island, shaped, Math.min(terrainBlend, middle - wobbleHere));
+			}
 		}
 
 		// In the water: find the closest and second closest coast among nearby pieces and islets.
@@ -186,14 +227,14 @@ public final class IslandLayout {
 				Island island = islandAt(cellX + dx, cellZ + dz);
 				double d;
 				if (island != null) {
-					d = distanceToCell(x, z, cellX + dx, cellZ + dz);
+					d = -signedDistance(x, z, cellX + dx, cellZ + dz, cornerRadius, convexCorners(cellX + dx, cellZ + dz));
 				} else {
 					Islet islet = isletAt(cellX + dx, cellZ + dz);
 					if (islet == null) {
 						continue;
 					}
 					island = islet.island;
-					d = distanceToRect(x, z, islet);
+					d = -signedDistance(x, z, islet);
 				}
 				// Keep the two closest different islands (an island can show up with several pieces).
 				if (island == first) {
@@ -218,8 +259,10 @@ public final class IslandLayout {
 		}
 		// Halfway to the next coast both coasts are equally far away. Ending the blend there lets
 		// the owner change without a seam.
-		double halfway = (firstDistance + Math.min(secondDistance, cellSize)) / 2.0 - wobbleHere;
-		return new Spot(first, wobbleHere - firstDistance, Math.min(terrainBlend, halfway));
+		double middle = (firstDistance + Math.min(secondDistance, cellSize)) / 2.0;
+		double halfway = middle - wobbleHere;
+		double edge = -firstDistance + (first.islet ? 0.0 : coastShift(blockX, blockZ, -firstDistance, middle));
+		return new Spot(first, edge + wobbleHere, Math.min(terrainBlend, halfway));
 	}
 
 	/**
@@ -292,9 +335,11 @@ public final class IslandLayout {
 		// Open sea follows the unshifted vanilla noise so the sea floor stays continuous, but it is
 		// squeezed into the ocean range so no land can ever rise between islands.
 		float sea = remap(global, MUSHROOM_THRESHOLD, 0.6F, SEA_MIN, SEA_MAX);
-		if (-edge < ramp) {
-			// A steep slope from the beach down to the sea floor.
-			return lerp(smooth(-edge / ramp), SHORE, sea);
+		// A steep slope from the beach down to the sea floor. Where another coast is close it gets
+		// steeper, so it always ends before the middle of the water.
+		double slope = Math.min(ramp, spot.blendWidth);
+		if (-edge < slope) {
+			return lerp(smooth(-edge / slope), SHORE, sea);
 		}
 
 		// Vanilla mushroom fields still appear in the open sea, but fade out before they could
@@ -309,25 +354,133 @@ public final class IslandLayout {
 	// Geometry.
 	// ------------------------------------------------------------------------------------------
 
-	/** Cell containing a block coordinate. Cell 0 is centred on the world origin. */
-	private int cellOf(int block) {
-		return Math.floorDiv(block + cellSize / 2, cellSize);
+	/** Distance to the nearest coast of any other island or islet around a cell, at most one cell. */
+	private double nearestOther(double x, double z, int cellX, int cellZ, Island own) {
+		double nearest = cellSize;
+		for (int dz = -1; dz <= 1; dz++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				Island island = islandAt(cellX + dx, cellZ + dz);
+				if (island != null) {
+					if (island != own) {
+						nearest = Math.min(nearest, -signedDistance(x, z, cellX + dx, cellZ + dz, cornerRadius, convexCorners(cellX + dx, cellZ + dz)));
+					}
+					continue;
+				}
+				Islet islet = isletAt(cellX + dx, cellZ + dz);
+				if (islet != null && islet.island != own) {
+					nearest = Math.min(nearest, -signedDistance(x, z, islet));
+				}
+			}
+		}
+		return nearest;
 	}
 
-	/** Distance from a position to the square of a cell, measured as the larger of the two axes. */
-	private double distanceToCell(int x, int z, int cellX, int cellZ) {
-		int minX = cellX * cellSize - cellSize / 2;
-		int minZ = cellZ * cellSize - cellSize / 2;
-		int dx = Math.max(0, Math.max(minX - x, x - (minX + cellSize)));
-		int dz = Math.max(0, Math.max(minZ - z, z - (minZ + cellSize)));
-		return Math.max(dx, dz);
+	/** Cell containing a position. Cell 0 is centred on the world origin. */
+	private int cellOf(double position) {
+		return (int) Math.floor((position + cellSize / 2) / cellSize);
 	}
 
-	/** Distance from a position to an islet, measured as the larger of the two axes. 0 inside it. */
-	private static double distanceToRect(int x, int z, Islet islet) {
-		int dx = Math.max(0, Math.max(islet.minX - x, x - islet.maxX));
-		int dz = Math.max(0, Math.max(islet.minZ - z, z - islet.maxZ));
-		return Math.max(dx, dz);
+	/** Signed distance to the square of a cell (positive inside), with some corners rounded. */
+	private double signedDistance(double x, double z, int cellX, int cellZ, double radius, int corners) {
+		double minX = cellX * cellSize - cellSize / 2;
+		double minZ = cellZ * cellSize - cellSize / 2;
+		return signedDistance(x, z, minX, minZ, minX + cellSize, minZ + cellSize, radius, corners);
+	}
+
+	/**
+	 * Distance from a position inside a piece to the arc of its rounded corner (negative beyond the
+	 * arc), or infinity when the position is not in a rounded corner.
+	 */
+	private double cornerDistance(double x, double z, int cellX, int cellZ) {
+		int corners = convexCorners(cellX, cellZ);
+		if (corners == 0) {
+			return Double.POSITIVE_INFINITY;
+		}
+		double minX = cellX * cellSize - cellSize / 2;
+		double minZ = cellZ * cellSize - cellSize / 2;
+		double distance = signedDistance(x, z, minX, minZ, minX + cellSize, minZ + cellSize, cornerRadius, corners);
+		double sides = signedDistance(x, z, minX, minZ, minX + cellSize, minZ + cellSize, 0.0, 0);
+		// Only the arc counts: outside the corner both values are the same and the sides are
+		// handled by the neighbouring water cells.
+		return distance < sides ? distance : Double.POSITIVE_INFINITY;
+	}
+
+	/** Signed distance to an islet (positive inside). Islets have all corners rounded. */
+	private double signedDistance(double x, double z, Islet islet) {
+		double radius = Math.min(cornerRadius, 0.45 * Math.min(islet.maxX - islet.minX, islet.maxZ - islet.minZ));
+		return signedDistance(x, z, islet.minX, islet.minZ, islet.maxX, islet.maxZ, radius, 0b1111);
+	}
+
+	/**
+	 * Signed distance to a rectangle: positive inside (distance to the nearest side), negative
+	 * outside (the larger of the two axis distances). Corners whose bit is set in {@code corners}
+	 * (bit 0: low x low z, 1: high x low z, 2: low x high z, 3: high x high z) are rounded with the
+	 * given radius, where the distance becomes the true distance to the arc.
+	 */
+	private static double signedDistance(double x, double z, double minX, double minZ, double maxX, double maxZ,
+		double radius, int corners) {
+		if (radius > 0.0 && corners != 0) {
+			boolean highX = x > (minX + maxX) / 2.0;
+			boolean highZ = z > (minZ + maxZ) / 2.0;
+			if ((corners & (1 << ((highX ? 1 : 0) | (highZ ? 2 : 0)))) != 0) {
+				double centreX = highX ? maxX - radius : minX + radius;
+				double centreZ = highZ ? maxZ - radius : minZ + radius;
+				if ((highX ? x > centreX : x < centreX) && (highZ ? z > centreZ : z < centreZ)) {
+					return radius - Math.hypot(x - centreX, z - centreZ);
+				}
+			}
+		}
+		double dx = Math.max(minX - x, x - maxX);
+		double dz = Math.max(minZ - z, z - maxZ);
+		if (dx <= 0.0 && dz <= 0.0) {
+			return -Math.max(dx, dz);
+		}
+		return -Math.max(Math.max(dx, 0.0), Math.max(dz, 0.0));
+	}
+
+	/** Corners of a land piece that stick out into the sea (both neighbours along the corner are water). */
+	private int convexCorners(int cellX, int cellZ) {
+		if (cornerRadius <= 0.0) {
+			return 0;
+		}
+		boolean lowX = islandAt(cellX - 1, cellZ) == null;
+		boolean highX = islandAt(cellX + 1, cellZ) == null;
+		boolean lowZ = islandAt(cellX, cellZ - 1) == null;
+		boolean highZ = islandAt(cellX, cellZ + 1) == null;
+		return (lowX && lowZ ? 1 : 0) | (highX && lowZ ? 2 : 0) | (lowX && highZ ? 4 : 0) | (highX && highZ ? 8 : 0);
+	}
+
+	/**
+	 * Moves the coast of a main island: inland where a bay is cut, out to sea where a headland
+	 * grows. The offset fades out in the water, so it never makes the distance run backwards and is
+	 * gone before the middle of the water, where the owner of a position can change. Headlands fade
+	 * out by that middle point; bays only push the coast further away, so they may fade sooner.
+	 *
+	 * @param edge    distance from the unmoved coast, positive on land
+	 * @param halfway distance from the unmoved coast to the middle of the water towards the next coast
+	 */
+	private double coastShift(int x, int z, double edge, double halfway) {
+		if (bayDepth <= 0.0 && headland <= 0.0) {
+			return 0.0;
+		}
+		double lobes = coastNoise.get(x / (cellSize * 0.6) + 6000.0, z / (cellSize * 0.6) + 6000.0);
+		double coves = coastNoise.get(x / (cellSize * 0.22) + 7000.0, z / (cellSize * 0.22) + 7000.0);
+		// Slightly more headlands than bays, so islands keep at least their size.
+		double n = 0.7 * lobes + 0.3 * coves + 0.15;
+		if (n >= 0.0) {
+			double grow = headland * smooth(n * 1.6);
+			return edge >= 0.0 ? grow : grow * Math.max(0.0, 1.0 + edge / Math.max(halfway, 1.0));
+		}
+		double cut = bayDepth * smooth(-n * 1.6);
+		return edge >= 0.0 ? -cut : -cut * Math.max(0.0, 1.0 + edge / bayDepth);
+	}
+
+	/** Smooth offset for one axis of the coast warp: long gentle bends. */
+	private double warpOffset(int x, int z, double salt) {
+		if (warp <= 0.0) {
+			return 0.0;
+		}
+		return warp * coastNoise.get(x / (double) cellSize + 3000.0 + salt, z / (double) cellSize + 3000.0);
 	}
 
 	/** Moves the coast in or out a little so the edges do not look ruler straight. */

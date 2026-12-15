@@ -1,10 +1,15 @@
 package com.legacyislands.worldgen;
 
+import com.legacyislands.LegacyIslands;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.Noises;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
 import net.minecraft.world.level.levelgen.densityfunction.DfRewriteRule;
@@ -18,20 +23,67 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * {@link IslandDensityFunction}. Everything else (caves, ores, aquifers, surface rules, and any
  * change made by other mods or datapacks) is left exactly as it is, which keeps vanilla and modded
  * biomes and structures working normally.
+ *
+ * <p>Datapacks and mods that replace one of these noises with their own are supported as well: when a
+ * climate slot of the noise router is driven by a single noise that is not the vanilla one, that
+ * noise is wrapped instead.
  */
 public final class IslandRewriteRule {
 	/** Noises that decide the biome temperature and humidity. */
 	private static final Set<ResourceKey<NormalNoise>> CLIMATE_NOISES = Set.of(Noises.TEMPERATURE, Noises.VEGETATION);
 
-	private final IslandLayout layout;
+	private static final Set<ResourceKey<NormalNoise>> VANILLA_NOISES = Set.of(
+		Noises.CONTINENTALNESS, Noises.TEMPERATURE, Noises.VEGETATION, Noises.EROSION, Noises.RIDGE);
 
-	public IslandRewriteRule(IslandLayout layout) {
+	private final IslandLayout layout;
+	/** Replacement noises found in the noise router, with the mode they need. */
+	private final Map<ResourceKey<NormalNoise>, IslandDensityFunction.Mode> replacements = new HashMap<>();
+
+	public IslandRewriteRule(IslandLayout layout, NoiseRouter router) {
 		this.layout = layout;
+		findReplacement(router.continents(), IslandDensityFunction.Mode.CONTINENTS);
+		findReplacement(router.temperature(), IslandDensityFunction.Mode.CLIMATE);
+		findReplacement(router.vegetation(), IslandDensityFunction.Mode.CLIMATE);
+		findReplacement(router.erosion(), IslandDensityFunction.Mode.EROSION);
+		findReplacement(router.ridges(), IslandDensityFunction.Mode.RIDGES);
 	}
 
 	/** Rewrites one function. Thread safe: every call uses its own pass and memo table. */
 	public DensityFunction rewrite(DensityFunction function) {
 		return new Pass().rewrite(function);
+	}
+
+	/** Remembers the noise of a router slot when it is a single noise other than the vanilla one. */
+	private void findReplacement(DensityFunction slot, IslandDensityFunction.Mode mode) {
+		Set<ResourceKey<NormalNoise>> found = new HashSet<>();
+		boolean[] unnamed = {false};
+		Set<DensityFunction> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		new DfRewriteRule() {
+			@Override
+			public DensityFunction rewrite(DensityFunction function) {
+				DensityFunction resolved = DfRewriteRule.INLINE_REFERENCE.rewrite(function);
+				if (resolved != function) {
+					return rewrite(resolved);
+				}
+				if (!seen.add(function)) {
+					return function;
+				}
+				if (function instanceof NoiseFunction noise) {
+					noise.noise().unwrapKey().ifPresentOrElse(found::add, () -> unnamed[0] = true);
+					return function;
+				}
+				return function.rewriteChildren(this);
+			}
+		}.rewrite(slot);
+		if (found.stream().anyMatch(VANILLA_NOISES::contains)) {
+			return;
+		}
+		if (found.size() == 1 && !unnamed[0]) {
+			replacements.putIfAbsent(found.iterator().next(), mode);
+		} else if (!found.isEmpty() || unnamed[0]) {
+			// Several noises mixed together cannot be moved apart safely, so they are left alone.
+			LegacyIslands.LOGGER.warn("The {} terrain of this world comes from custom noises, islands may not shape it", mode);
+		}
 	}
 
 	private final class Pass implements DfRewriteRule {
@@ -74,7 +126,8 @@ public final class IslandRewriteRule {
 				if (holder.is(Noises.RIDGE)) {
 					return new IslandDensityFunction(noise, layout, IslandDensityFunction.Mode.RIDGES);
 				}
-				return noise;
+				IslandDensityFunction.Mode mode = holder.unwrapKey().map(replacements::get).orElse(null);
+				return mode != null ? new IslandDensityFunction(noise, layout, mode) : noise;
 			}
 			return function.rewriteChildren(this);
 		}

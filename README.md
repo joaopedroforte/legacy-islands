@@ -10,7 +10,8 @@ Legacy Islands replaces the overworld terrain with an endless ocean scattered wi
 - **One continuous sea.** The ocean between the islands flows naturally from one region to the next, with no visible borders between the waters of different islands.
 - **A fair start.** Players always begin on land, on the island at the centre of the world.
 - **Vanilla content intact.** All vanilla biomes and structures keep generating. The Nether and the End are not changed.
-- **Mod friendly.** Biomes and structures added by other mods or datapacks keep working.
+- **Every new world.** All newly created worlds become islands, whatever world type is picked, as long as it uses regular terrain (superflat and debug worlds stay as they are). Worlds that already existed before the mod was installed keep generating as before.
+- **Mod friendly.** Biomes and structures added by other mods or datapacks keep working, and so do world types and terrain datapacks that build on the regular overworld terrain.
 - **Server-side.** Only the server, or the host in singleplayer, needs the mod installed. Players joining do not need it.
 - **Configurable.** Island pieces, island shapes and how often each one appears, terrain height, coasts, islets, the amount of land and more can be changed from an in-game settings screen or from the config file.
 - **Lightweight.** No dependencies and no extra libraries. Built to keep world generation fast.
@@ -19,17 +20,11 @@ Legacy Islands replaces the overworld terrain with an endless ocean scattered wi
 
 ### Singleplayer
 
-When creating a new world, open the **World** tab and switch **World Type** to **Legacy Islands**. Use the **Customize** button next to it to adjust the island settings before the world is created.
+Create a new world as usual; it is made of islands. Use the **Customize** button next to the world type on the **World** tab to adjust the island settings before the world is created.
 
 ### Dedicated server
 
-Install the mod on the server and set the level type in `server.properties` before the world is generated:
-
-```
-level-type=legacy_islands:islands
-```
-
-Settings for new worlds are read from `config/legacy_islands.json`.
+Install the mod on the server before the world is generated. Any world created from then on is made of islands. Settings for new worlds are read from `config/legacy_islands.json`.
 
 ### Settings
 

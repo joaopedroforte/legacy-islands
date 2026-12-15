@@ -4,11 +4,12 @@ Minecraft Java mod that replaces overworld generation with randomly scattered is
 square pieces on an ocean grid, inspired by the limited worlds of the old console (Xbox 360
 Legacy) editions. Each island samples a different part of the vanilla biome layout, so every
 island behaves like a small world of its own, while the ocean between them is one continuous
-vanilla sea. Small islets are scattered in the open sea cells between the main islands. Only the
-overworld of the "Legacy Islands" world type is affected; the Nether, the End and every other world
-type are untouched.
+vanilla sea. Small islets are scattered in the open sea cells between the main islands. Every newly
+created world becomes islands, whatever world type is picked, as long as its overworld uses the
+noise based generator; the Nether, the End, superflat and debug worlds are untouched, and worlds
+that already had terrain before the mod was installed keep generating as before.
 
-Current version: 1.4.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.4.0).
+Current version: 1.5.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.4.0).
 Repository: `github.com/joaopedroforte/legacy-islands`, default branch `main`.
 
 ## Project rules
@@ -54,14 +55,12 @@ common/src/main/java/com/legacyislands/            shared code, compiled into bo
   mixin/ChunkMapMixin.java                         entry hook when a dimension's RandomState is created
   mixin/DensityFunctionCompilerMixin.java          applies the rewrite before compilation
   mixin/RandomStateAccessor.java                   access to RandomState's compiler
-  mixin/client/WorldCreationUiStateMixin.java      "Customize" button for the world type
+  mixin/client/WorldCreationUiStateMixin.java      "Customize" button on the world creation screen
   client/IslandsConfigScreen.java                  settings screen
 common/src/main/resources/
   legacy_islands.mixins.json
   assets/legacy_islands/lang/en_us.json
-  data/legacy_islands/worldgen/noise_settings/overworld.json   exact copy of vanilla overworld settings
-  data/legacy_islands/worldgen/world_preset/islands.json       the world type
-  data/minecraft/tags/worldgen/world_preset/normal.json        shows the world type in the selector
+  data/legacy_islands/worldgen/noise_settings/overworld.json   kept for worlds of the former world type
 fabric/     entry point, built-in data/asset pack, Mod Menu integration, fabric.mod.json
 neoforge/   entry point, config screen registration, META-INF/neoforge.mods.toml
 ```
@@ -71,27 +70,38 @@ directories; there is no separate common jar.
 
 ## How generation works
 
-### World type
+### Which worlds become islands
 
-`legacy_islands:islands` is a world preset whose overworld uses the vanilla `noise` generator with
-the vanilla `multi_noise` overworld biome source, but with noise settings `legacy_islands:overworld`.
-Those settings are a byte-for-byte copy of the vanilla overworld settings. The settings key is the
-only marker the mod uses to recognise an island dimension. Because the vanilla generator and biome
-source are kept, all vanilla and modded biomes, structures, features, carvers, aquifers and surface
-rules run normally. The preset is added to the `minecraft:normal` world preset tag so it appears
-under World Type, with the name from `generator.legacy_islands.islands`. Dedicated servers use
-`level-type=legacy_islands:islands`.
+There is no world type of its own: the mod changes the overworld of every new world whose
+generator is the vanilla `NoiseBasedChunkGenerator` (Default, Large Biomes, Amplified, Single Biome
+and presets from datapacks or other mods that use it). The vanilla generator, biome source and
+noise settings are kept, so all vanilla and modded biomes, structures, features, carvers, aquifers
+and surface rules run normally. Flat, debug and custom generators are skipped. `IslandWorlds.install`
+decides per dimension:
+
+- Noise settings `legacy_islands:overworld` (worlds created with the former Legacy Islands world type,
+  up to 1.4.0): always islands. Those settings are a byte-for-byte copy of the vanilla overworld
+  settings and stay in the mod only so these worlds keep loading. The world preset and its tag were
+  removed in 1.5.0; a server with the old `level-type=legacy_islands:islands` falls back to the
+  default type with a warning, which also becomes islands.
+- Any other dimension than the overworld: untouched.
+- Overworld with a `<world>/legacy_islands.json`: islands with the stored settings.
+- Overworld without that file: islands (and the global config is copied into the world) only when
+  the dimension has no saved chunks yet (`<dimension>/region/*.mca` with data). A world that already
+  has terrain made without the mod stays vanilla, and nothing is written, so it never gets seams.
+  Read errors count as "has chunks".
 
 ### Hook chain
 
 1. `ChunkMapMixin` wraps the `RandomState.create(...)` call in the `ChunkMap` constructor (MixinExtras
    `@WrapOperation`), which runs once per dimension before anything is generated. After the
-   original call it passes the new `RandomState`, the chunk generator, the level storage and the
-   seed to `IslandWorlds.install`.
-2. `IslandWorlds.install` returns immediately unless the generator is a `NoiseBasedChunkGenerator`
-   whose settings are `legacy_islands:overworld`. Otherwise it loads the world's settings, builds an
-   `IslandLayout(seed, settings)` and sets an `IslandRewriteRule` on the `RandomState`'s
-   `DensityFunctionCompiler` (through `RandomStateAccessor` and the `IslandCompilerHook` interface).
+   original call it passes the new `RandomState`, the chunk generator, the `ServerLevel`, the level
+   storage and the seed to `IslandWorlds.install`.
+2. `IslandWorlds.install` (also given the `ServerLevel` for its dimension key) returns unless the
+   dimension qualifies (see above). Otherwise it loads the world's settings, builds an
+   `IslandLayout(seed, settings)` and sets an `IslandRewriteRule(layout, noiseRouter)` on the
+   `RandomState`'s `DensityFunctionCompiler` (through `RandomStateAccessor` and the
+   `IslandCompilerHook` interface).
 3. `DensityFunctionCompilerMixin` uses `@ModifyVariable` at the head of `optimizeAndCompile` to pass
    every density function through the rule before it is compiled. Compiled samplers are cached by
    Minecraft, so each function is rewritten once. Terrain, biomes, aquifers, structures and the
@@ -111,6 +121,15 @@ identity memo so shared subtrees are rewritten once). It inlines references, lea
 | `ridge`                      | RIDGES     | same as erosion (`IslandLayout.ridges`) |
 
 Everything else (caves, ores, aquifer noises, additions by other mods) is left unchanged.
+
+Compatibility with terrain datapacks: the constructor walks the router slots `continents`,
+`temperature`, `vegetation`, `erosion` and `ridges` of the world's noise settings. When a slot uses no
+vanilla noise from the table but exactly one other named noise, that noise is wrapped with the slot's
+mode as well (a pack that swaps the noise keeps working). A slot built from several custom noises
+cannot be shifted safely; it is left alone and a warning is logged. With the vanilla router no
+replacement is found, so vanilla worlds generate exactly as without this lookup (checked offline:
+identical piece check output). Packs that keep the vanilla noises and only change splines, biomes
+or structures (the common case) are covered by the table itself.
 
 ### IslandDensityFunction
 
@@ -228,6 +247,9 @@ Mixing (`halfCell = cellSize / 2`, `reach = max(1, halfCell - wobble - 1)`):
   an existing world always reads its own copy (`read(file, false)`, never reset), so changing the
   global config never alters existing worlds. Unknown fields are ignored and missing ones take
   defaults. Consequences for worlds made by older versions:
+  - 1.4.0 worlds of the Legacy Islands world type: unchanged (recognised by their noise settings).
+    Default-type worlds that were created while 1.4.0 was installed have chunks but no settings
+    file, so they stay vanilla.
   - 1.3.0 worlds: with default values the main islands generate exactly as before (same shape
     generator, slope and heights); only islets are new, so they appear in newly generated chunks
     only and can be cut off where they meet already generated sea.
@@ -241,8 +263,9 @@ buttons (`BoolOption`, a `CycleButton.onOffBuilder`). Footer: Done (saves), Rese
 Cancel. Invalid numbers are shown in red and disable Done. Every option needs a
 `legacy_islands.config.<key>` label and a `.tooltip` translation. It is opened from:
 
-- the "Customize" button when the Legacy Islands world type is selected
-  (`WorldCreationUiStateMixin` returns a `PresetEditor` from `getPresetEditor`),
+- the "Customize" button on the world creation screen, for every world type whose overworld is
+  noise based and that has no editor of its own (`WorldCreationUiStateMixin` fills in a
+  `PresetEditor` at the return of `getPresetEditor` when vanilla returns none),
 - Mod Menu on Fabric (`ModMenuIntegration`),
 - the Mods list Config button on NeoForge (`IConfigScreenFactory` in `LegacyIslandsNeoForgeClient`).
 
@@ -273,12 +296,17 @@ back from continentalness at cell centres (land share, island sizes, nearest gap
 contact), and compare the largest climate step in open sea with vanilla to detect seams. For the
 real terrain surface, never scan the final density point by point: sample it with
 `sampleVolume` in tiles on the vanilla cell grid (4 x 8 x 4 blocks), interpolate the zero crossing
-between the 8 block levels and run tiles in parallel (1.44 million columns take about 26 seconds
-on 16 cores, within a few blocks of an exact scan). For changes to the islets, also measure the
+between the 8 block levels and run tiles in parallel (1.44 million columns take about 35 seconds
+on 8 cores, within a few blocks of an exact scan). For changes to the islets, also measure the
 narrowest water between separate landmasses (label a land mask, grow all components at once)
 and test whether a step where the nearest island changes halves when the distance halves (a smooth
-gradient) or stays (a real seam). Test extreme setting combinations by building `IslandLayout`
-directly and querying a wide area. Keep such programs out of the repository. In-game testing needs
+gradient) or stays (a real seam). For compatibility, build a router whose
+continents slot uses another noise and check that it is wrapped, and that a slot mixing two
+noises is not. Test extreme setting combinations by building `IslandLayout`
+directly and querying a wide area. Never let a check take the whole machine: run the JVM with `nice -n 10` and
+`-XX:ActiveProcessorCount=<half the cores>` (parallel streams and the GC size themselves from it),
+and build with `nice -n 10 ./gradlew build --max-workers=<half the cores>`. Keep such programs out
+of the repository. In-game testing needs
 a dev client or server run (accepting the EULA is the owner's decision); nothing has been tested in
 game yet, including the settings screen.
 
@@ -294,6 +322,9 @@ game yet, including the settings screen.
   (vanilla Y 76); steepest steps are in the same range as vanilla. Main islands keep vanilla lakes,
   rivers and low wet areas inside them.
 - Spawn: on the central island near the origin.
+- Worlds: every new noise based overworld becomes islands; existing worlds without the mod's
+  settings file stay vanilla. Datapacks that swap a climate noise for a single one of their own
+  are wrapped too (checked offline); nothing has been tried with real third-party packs in game.
 - Seams: open sea climate steps match vanilla; where the nearest island changes, temperature and
   erosion steps are smooth gradients. Volume and point sampling of every wrapped noise agree exactly.
 - Ocean biomes: all vanilla ocean types appear in the shared sea climate, wherever the vanilla

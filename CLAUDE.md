@@ -9,7 +9,7 @@ created world becomes islands, whatever world type is picked, as long as its ove
 noise based generator; the Nether, the End, superflat and debug worlds are untouched, and worlds
 that already had terrain before the mod was installed keep generating as before.
 
-Current version: 1.5.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.4.0).
+Current version: 1.5.0 for Minecraft 26.3, on Fabric and NeoForge (latest GitHub release: v1.5.0).
 Repository: `github.com/joaopedroforte/legacy-islands`, default branch `main`.
 
 ## Project rules
@@ -333,7 +333,8 @@ game yet, including the settings screen.
 ## Releasing
 
 When the owner asks for a release: merge the PR on GitHub, fast-forward the local branch to
-`origin/main`, run `./gradlew clean build`, then create the release with
+`origin/main`, run `nice -n 10 ./gradlew clean build --max-workers=<half the cores>` (set `JAVA_HOME`
+to a Java 25 JDK if none is installed), then create the release with
 `gh release create v<version> <fabric jar> <neoforge jar> --title "Legacy Islands <version> for Minecraft 26.3" --notes-file <notes> --target main`
 (a short commit hash is rejected as target; use `main` right after the merge). Release notes are in
 English, without emojis or attribution, list the changes and both jars, and say what happens to
